@@ -27,6 +27,7 @@ def extra_features(t):
     return t, more.to_numpy(float)
 
 
+# Experiment: add extra features to the BGL forecast and compare with the base model on the same time split (60/20/20). Not used by the dashboard.
 def main():
     t, _ = P.read_bgl()
     t, more = extra_features(P.bgl_table(t))

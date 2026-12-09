@@ -36,6 +36,7 @@ def to_tid(x):
     return None if x is None or (isinstance(x, float) and np.isnan(x)) or pd.isna(x) else "T" + str(x)[1:]
 
 
+# Convert an internal template id to the id name used in the hand-off files (E<number>).
 def from_tid(x):
     return None if pd.isna(x) else "E" + str(x)[1:]
 EPISODE_COLUMNS = ["episode_id", "start", "end", "alert_lines", "main_rack", "main_category", "sample_log_ids"]
@@ -44,6 +45,7 @@ EPISODE_COLUMNS = ["episode_id", "start", "end", "alert_lines", "main_rack", "ma
 _LOG_RENAME = {"tid": "template_id", "severity": "level", "alert_tag": "label"}
 
 
+# Check that pyarrow is installed. The hand-off files are Parquet, so it is required.
 def _need_pyarrow() -> None:
     try:
         import pyarrow  # noqa: F401
@@ -51,6 +53,7 @@ def _need_pyarrow() -> None:
         raise RuntimeError("Writing the Parquet hand-off files needs pyarrow:  pip install pyarrow") from exc
 
 
+# Build the hand-off log table: id, time, rack, node, component, level, template, error flag, message.
 def logs_frame(table: pd.DataFrame) -> pd.DataFrame:
     t = table
     return pd.DataFrame({
@@ -109,6 +112,7 @@ def windows_frame(table: pd.DataFrame, freq_min: int = 5, by_rack: bool = True) 
     return out[WINDOW_COLUMNS]
 
 
+# Build the hand-off table of failure episodes (start, end, racks involved, main category, sample log ids).
 def episodes_frame(eps: pd.DataFrame) -> pd.DataFrame:
     out = pd.DataFrame({
         "episode_id": eps["episode_id"].str.replace("EP-", "").astype("int64"), "start": eps["start"], "end": eps["end"],
@@ -138,6 +142,7 @@ def alert_share(table: pd.DataFrame) -> Dict:
     return {r: {k: (int(v) if k in ("lines", "alerts") else float(v)) for k, v in row.items()} for r, row in g.iterrows()}
 
 
+# Write the hand-off Parquet files (logs, windows, templates, episodes) and the profile that describes them.
 def write_contract(table: pd.DataFrame, templates: pd.DataFrame, profile: Dict, out_dir,
                    gap_min: int = 30, scope: str = "rack", freq_min: int = 5) -> Path:
     _need_pyarrow()

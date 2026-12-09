@@ -29,6 +29,7 @@ _RACK = r"^(R[0-9A-Z]{2})"
 ERROR_LEVELS = {"ERROR", "FATAL"}  # canonical levels (SEVERE -> ERROR, FAILURE -> FATAL)
 
 
+# Parse a BGL file in chunks into the slim table the other agents use: time, rack, node, template, severity. Streams the file, so the whole 4.7-million-line log fits in memory.
 def build_bgl_table(path, max_lines: Optional[int] = None, skip_lines: int = 0, chunk_size: int = 200_000,
                     backend: str = "auto", sim_th: float = 0.5, registry_path=None
                     ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict]:

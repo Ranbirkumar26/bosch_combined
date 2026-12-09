@@ -23,10 +23,12 @@ INPUTS = ["windows_5m_rack.parquet", "logs.parquet"]
 OPTIONAL = ["templates.parquet", "failure_episodes.parquet"]  # templates: to join reworded messages
 
 
+# Read a JSON file.
 def _read(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# Write a JSON file, readable by people (indented).
 def _write(path: Path, obj):
     path.write_text(json.dumps(obj, indent=2, default=str), encoding="utf-8")
 
@@ -44,6 +46,7 @@ def _cached(data: Path, out: Path, key: dict):
             "scorecard": _read(out / "scorecard.json")}
 
 
+# Average each score over several random runs, ignoring runs where the score does not exist.
 def _avg(runs):
     return {k: (round(mean(r[k] for r in runs if r[k] is not None), 3) if any(r[k] is not None for r in runs) else None)
             for k in runs[0]}
@@ -52,6 +55,7 @@ def _avg(runs):
 def _by_moment(rows, pool, episodes, split, end, cfg):
     """Main view: failure moments. Two random baselines: same number of rack alerts, and our own alerts
     shifted in time (keeps the same number of alert moments, racks and clustering)."""
+    # Score one set of detector events against the known failure moments in the test period.
     def score(ev):
         return evaluate_moments(ev, episodes, split, end)
     out = {name: score(ev) for name, ev in rows.items()}
@@ -76,6 +80,7 @@ def _scorecard(scored, events, episodes, split, z, cfg) -> dict:
     """Every row uses the same test period and lead window. by_failure_moment is the main view."""
     end = scored["ts"].max() + timedelta(minutes=cfg.window_min)
 
+    # Score one set of events against the known failure episodes in the test period (same period for every row).
     def score(ev):
         return evaluate(ev, episodes, split, end)
 
@@ -110,6 +115,7 @@ def _scorecard(scored, events, episodes, split, z, cfg) -> dict:
     return card
 
 
+# The whole detector: read the prepared tables, learn the rare messages, score every window against its own past, merge flagged windows into events and attach proof. Uses a cached result if the inputs and settings are unchanged.
 def run(state: dict) -> dict:
     data = Path(state.get("data_dir", "data/processed"))
     out = Path(state.get("out_dir", "data/outputs"))
@@ -124,6 +130,7 @@ def run(state: dict) -> dict:
             return cached
     out.mkdir(parents=True, exist_ok=True)
 
+    # Step 1: prepared grid of 5-minute windows per rack, and the learning/test split.
     w, split = prepare(pl.read_parquet(data / "windows_5m_rack.parquet"), cfg)
     logs = pl.scan_parquet(data / "logs.parquet")
     tpl = data / "templates.parquet"
@@ -132,10 +139,12 @@ def run(state: dict) -> dict:
     w = add_rare_templates(w, logs, common, cfg)
     w = robust_z(w, cfg)
 
+    # Step 2: raise the threshold until the alarm volume per day is acceptable (training period only).
     z, decisions = budget_loop(w, split, cfg)
     scored = fuse(w, z, cfg)
     events = to_events(scored, cfg)
 
+    # Tuning checks, on the training period only: are the settings sensible, and did the message mix drift?
     # Tuning diagnostics, training period only.
     warm = scored.filter((pl.col("ts") < split) & pl.col("z_log_total").is_not_null())
     if warm.height:
@@ -149,17 +158,21 @@ def run(state: dict) -> dict:
     decisions.append(f"test period: {alert_moments(test_ev, cfg) / test_days:.1f} alert moments/day, "
                      f"{test_ev.height / test_days:.1f} rack events/day")
 
+    # Step 3: attach proof (log ids, top message types) to every event.
     anomalies = build_anomalies(events, scored, data, common, z, cfg)
+    # Load spikes that were deliberately not flagged, kept so they can be shown as "quiet examples".
     suppressed = (scored.filter(pl.col("is_load_spike")).sort("z_log_total", descending=True).head(500)
                   .select("rack", pl.col("ts").dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "total", "errors",
                           pl.col("error_ratio").round(4), pl.col("z_log_total").round(2), pl.col("z_max").round(2))
                   .to_dicts())
 
+    # Step 4: score against known failures, only if that file exists. The detector itself never reads it.
     card = {}
     episodes = data / "failure_episodes.parquet"
     if episodes.exists():
         card = _scorecard(scored, events, pl.read_parquet(episodes), split, z, cfg)
 
+    # Step 5: write the results. meta.json goes last, so a half-written run is never used as a cache.
     scored.write_parquet(out / "scores.parquet", compression="zstd")
     _write(out / "anomalies.json", anomalies)
     _write(out / "suppressed.json", suppressed)
@@ -169,6 +182,7 @@ def run(state: dict) -> dict:
     return {"anomalies": anomalies, "suppressed": suppressed, "detection_decisions": decisions, "scorecard": card}
 
 
+# Command line: run the detector on a prepared data folder and print what it found.
 def main():
     ap = argparse.ArgumentParser(description="Agent 2: anomaly detection")
     ap.add_argument("--data", default="data/processed")

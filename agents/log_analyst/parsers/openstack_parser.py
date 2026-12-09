@@ -23,7 +23,9 @@ _HTTP_RE = re.compile(
 )
 
 
+# Parser for OpenStack lines.
 class OpenStackParser(BaseParser):
+    # Add the OpenStack fields: the log file as source, the service name, and the request, instance and address ids found in the message.
     def enrich(self, record: Dict, g: Dict) -> None:
         logfile = g["logfile"]
         record["source"] = logfile

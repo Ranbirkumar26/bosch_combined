@@ -14,6 +14,7 @@ WORDING = [(r" over <\*> seconds", ""), (r"errors\(s\)", "error(s)"), (r", suppr
            (r" for next allocation", ""), (r"\s+", " ")]
 
 
+# Reduce a message to its "family" by removing wording that changed over time, so old and new wording of one message count as the same.
 def family(text: str) -> str:
     for pat, rep in WORDING:
         text = re.sub(pat, rep, text)

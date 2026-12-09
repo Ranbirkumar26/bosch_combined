@@ -27,6 +27,7 @@ MASK = [(UUID, "<ID>"), (re.compile(r"\b\d+\.\d+\.\d+\.\d+\b"), "<IP>"), (re.com
 LEVELS = ["INFO", "WARNING", "ERROR", "CRITICAL", "DEBUG", "TRACE"]
 
 
+# Mask the variable parts of an OpenStack message and cut it to 200 characters, so it can be counted as a template.
 def tpl(msg):
     msg = re.sub(r"^\[req-[^\]]*\] ", "", msg)
     for rx, r in MASK:
@@ -34,6 +35,7 @@ def tpl(msg):
     return msg[:200]
 
 
+# Read the OpenStack log files into a table, dropping multi-line continuation lines (the original line numbers are kept).
 def parse(raw_dir):
     rows = []
     for f in sorted(Path(raw_dir).glob("*.log")):
@@ -49,6 +51,7 @@ def parse(raw_dir):
     return df
 
 
+# Per-minute features for each file: line count, errors, warnings, 4xx and 5xx responses, response time, and template counts.
 def featurize(df, top_tpl):
     g = df.assign(win=df.ts.dt.floor("1min"), rt=df.msg.str.extract(RT)[0].astype(float),
                   h5=df.msg.str.contains(r"status: 5\d\d"), h4=df.msg.str.contains(r"status: 4\d\d")).groupby(["file", "win"])

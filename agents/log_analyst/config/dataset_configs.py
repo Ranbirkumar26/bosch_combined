@@ -48,6 +48,7 @@ SEVERITY_MAP = {
 }
 
 
+# Everything that describes one dataset: its name, line pattern, how its timestamp is read, how severity words are mapped and extra masks.
 @dataclass(frozen=True)
 class DatasetConfig:
     name: str
@@ -110,6 +111,7 @@ OPENSTACK = DatasetConfig(
 DATASETS = {cfg.name: cfg for cfg in (BGL, OPENSTACK)}
 
 
+# Return the configuration for a dataset name, or fail clearly if it is not supported.
 def get_config(name: str) -> DatasetConfig:
     key = (name or "").strip().lower()
     if key not in DATASETS:

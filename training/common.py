@@ -21,6 +21,7 @@ OUT.mkdir(exist_ok=True)
 (OUT / "models").mkdir(exist_ok=True)
 
 
+# One finding from a model: which agent, dataset, what kind of unit (session, window or line), its id, a calibrated score 0 to 1, whether it is flagged, and evidence lines.
 @dc.dataclass
 class Finding:
     agent: str                      # e.g. "A_openstack_seq"
@@ -40,6 +41,7 @@ class Finding:
     label: Optional[int] = None     # ground truth when known (benchmark only)
 
 
+# Write findings to a JSON-lines file in outputs/.
 def write_findings(name, findings):
     p = OUT / f"{name}_findings.jsonl"
     with open(p, "w", encoding="utf-8") as f:
@@ -49,6 +51,7 @@ def write_findings(name, findings):
     return p
 
 
+# Read findings back from a JSON-lines file.
 def read_findings(path):
     return [Finding(**json.loads(l)) for l in open(path, encoding="utf-8")]
 

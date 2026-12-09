@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 
+# "parse" command: build the hand-off tables (logs, windows, templates, episodes) as Parquet files for the other agents.
 def _parse(a):
     from handoff.data_prep import build_bgl_table, save_table
 
@@ -29,10 +30,12 @@ def _parse(a):
     return table, templates, profile
 
 
+# Read the command line and run "parse" or "agent1".
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    # Options shared by both commands: how many lines, which template method, how similar lines must be to share a template.
     def common_parse(p):
         p.add_argument("--max-lines", type=int, default=None)
         p.add_argument("--skip-lines", type=int, default=0)
@@ -40,6 +43,7 @@ def main(argv=None):
         p.add_argument("--sim-th", type=float, default=0.5, help="Drain similarity (0.4 = fewer templates, 0.6 = more)")
         p.add_argument("--registry", default=None, help="templates_registry.json to keep event ids stable across runs")
 
+    # Options for failure episodes: window size, quiet time that ends an episode, per rack or global.
     def common_episode(p):
         p.add_argument("--freq-min", type=int, default=5, help="window size in minutes")
         p.add_argument("--gap-min", type=int, default=30, help="quiet minutes that end a failure episode")

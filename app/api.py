@@ -21,17 +21,27 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+# Repository root: this file is app/api.py, so two levels up.
 ROOT = Path(__file__).resolve().parents[1]
+# Let this file import the agent modules in agents/.
 sys.path.insert(0, str(ROOT / "agents"))
+# health: builds the service-health board for /api/health.
 import health  # noqa: E402
+# rag: the Advisor. /api/ask hands every question to it.
 import rag  # noqa: E402
+# Client: the local language model connection (Ollama), used only to word answers.
 from llm_client import Client, load_env  # noqa: E402
 
+# Read .env settings into the environment.
 load_env()
 
+# Folders of agent results: the Log Agent's files and the whole outputs folder.
 AGENT, OUT = ROOT / "outputs" / "log_agent", ROOT / "outputs"
+# The three datasets the dashboard knows.
 NAMES = ["HDFS", "OpenStack", "BGL"]
+# The web application. Every route below is added to it.
 app = FastAPI(title="LogPulse")
+# One language-model client shared by all questions.
 llm = Client()
 # where the services are: localhost when run by hand, service names when run inside docker compose
 ELASTIC = os.environ.get("ELASTIC_URL", "http://127.0.0.1:9200")
@@ -75,13 +85,16 @@ def audit(request, action, text):
                                  action=action, text=str(text)[:200])) + "\n")
 
 
+# Health check for Docker and scripts. Always answers, even when a password is set.
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
 
 
+# Send one request to Elasticsearch as the read-only user. The Advisor uses this to search logs. Returns None when Elasticsearch is down, so callers can fall back to local files.
 def os_call(path, body=None):
     try:
+        # Login for the read-only Elasticsearch user (password from the environment, never printed).
         auth = base64.b64encode(f"logpulse_reader:{os.environ.get('LOGPULSE_READER_PASSWORD', '')}".encode()).decode()
         req = urllib.request.Request(ELASTIC + path, json.dumps(body).encode() if body else None,
                                      {"Content-Type": "application/json", "Authorization": "Basic " + auth})
@@ -91,6 +104,7 @@ def os_call(path, body=None):
         return None
 
 
+# Is something listening on host:port? Used to show whether Vector and Kafka are running.
 def port_open(address):
     host, port = address.rsplit(":", 1)
     try:
@@ -100,6 +114,7 @@ def port_open(address):
         return False
 
 
+# The "production toolchain" card on the dashboard: is Vector up, is Kafka up, how many documents does Elasticsearch hold, and can the Advisor search.
 def toolchain():
     count = (os_call("/logs/_count") or {}).get("count")
     up = lambda ok: "running" if ok else "not running"
@@ -110,6 +125,7 @@ def toolchain():
                  status="ready (full-text search and counts in Elasticsearch)" if count else "ready (local files; no search)")]
 
 
+# Load one dataset's Log Agent summary from disk (cached). 404 if the agent has not run.
 @lru_cache(maxsize=8)
 def summary_of(name):
     p = AGENT / f"{name}.json"
@@ -118,12 +134,14 @@ def summary_of(name):
     return json.load(open(p, encoding="utf-8"))
 
 
+# Load one dataset's parsed log lines (a table, cached). The Advisor and the line viewer read from it.
 @lru_cache(maxsize=4)
 def frame(name):
     summary_of(name)
     return pd.read_parquet(AGENT / f"{name}_structured.parquet")
 
 
+# Serve the dashboard's start page.
 @app.get("/")
 def page():
     if not DIST:
@@ -131,12 +149,14 @@ def page():
     return FileResponse(Path(DIST) / "index.html")
 
 
+# Dataset cards for the top of the dashboard, without the large lists, plus the toolchain card.
 @app.get("/api/summary")
 def summary():
     cards = [{k: v for k, v in summary_of(n).items() if k not in ("findings", "timeline", "sample")} for n in NAMES]
     return dict(datasets=cards, productionToolchain=toolchain())
 
 
+# Everything the Log Agent found for one dataset.
 @app.get("/api/dataset/{name}")
 def dataset(name: str):
     return summary_of(name)
@@ -150,6 +170,7 @@ def lines(dataset: str, file: str, start: int, end: int):
     return [dict(lineNumber=int(r.lineNumber), raw=r.raw) for r in d.itertuples()]
 
 
+# The team's own dashboard backend, if present. Its code is used unchanged.
 DASH = next((ROOT / "Dashboard_code").glob("*/backend/app/logpulse/milestone.py"), None)
 if DASH:
     sys.path.insert(0, str(DASH.parents[3]))                      # the team dashboard's own backend package
@@ -167,6 +188,7 @@ def milestone1(dataset_id: str):
         raise HTTPException(404, {"message": str(e)})
 
 
+# Small helper: read a JSON file, or return None if it does not exist.
 def _metrics(path):
     return json.load(open(path, encoding="utf-8")) if path.exists() else None
 
@@ -176,6 +198,7 @@ def models():
     """every teammate's model, with the numbers from THEIR test runs. Different tasks: never rank across rows."""
     rows = []
 
+    # Add one row to the models table from that model's saved test numbers. Skips models that have not been run.
     def add(owner, model, data, task, stem):
         m = _metrics(OUT / f"{stem}_metrics.json")
         if not m:
@@ -234,6 +257,7 @@ def diagnoses():
 DS = NAMES + ["Lab"]
 
 
+# Load one Day-2 result file (incident list or forecast list). 404 if the agents have not run.
 def _day2(folder, name):
     p = OUT / folder / f"{name}.json"
     if name not in DS or not p.exists():
@@ -241,6 +265,7 @@ def _day2(folder, name):
     return json.load(open(p, encoding="utf-8"))
 
 
+# Incidents for the dashboard: at most two of each kind, up to eight in total, plus the dependency links between services.
 @app.get("/api/incidents/{name}")
 def incidents(name: str):
     shown, kinds = [], {}
@@ -280,6 +305,7 @@ def manifest():
     return {k: m[k] for k in ("at", "commit", "uncommitted_changes", "data", "cards")}
 
 
+# Results of the OpenStack timing detector.
 @app.get("/api/openstack_timing")
 def openstack_timing():
     r = _metrics(OUT / "openstack_timing.json")
@@ -288,6 +314,7 @@ def openstack_timing():
     return r
 
 
+# Risk forecasts for one dataset (from the Prediction agent).
 @app.get("/api/risk/{name}")
 def risk(name: str):
     return _day2("risk", name)
@@ -311,6 +338,7 @@ def story():
 FEEDBACK = OUT / "feedback.jsonl"
 
 
+# A person's judgement on one forecast: right or wrong. The length limits stop oversized input.
 class Verdict(BaseModel):
     dataset: str = Field(max_length=20)
     server: str = Field(max_length=120)
@@ -369,6 +397,7 @@ def live_apply(topic, msg):
             LIVE["actions"] = msg["actions"]
 
 
+# Background loop: read the live lab's Kafka topics and update the in-memory state. Retries every 5 seconds if Kafka is down.
 def live_consume():
     from kafka import KafkaConsumer
     while True:
@@ -390,6 +419,7 @@ def live():
         return dict(LIVE, kafka=port_open(KAFKA))
 
 
+# Service health board for one dataset (see agents/health.py).
 @app.get("/api/health/{name}")
 def service_health(name: str):
     if name not in NAMES:
@@ -397,26 +427,32 @@ def service_health(name: str):
     return health.board(name, feedback())
 
 
+# Quality scores of the agents, shown on the dashboard.
 @app.get("/api/scorecard")
 def scorecard():
     return _metrics(OUT / "scorecard.json") or {}
 
 
+# How much of the logs the agents cover.
 @app.get("/api/coverage")
 def coverage():
     return _metrics(OUT / "coverage.json") or {}
 
 
+# Shape of a question: 3 to 300 characters, optionally for one dataset.
 class Ask(BaseModel):
     question: str = Field(min_length=3, max_length=300)
     dataset: str | None = None
 
 
+# The Advisor entry point. Dashboard "Ask the Logs" posts here; the question is recorded, then rag.answer retrieves evidence from Elasticsearch, builds the answer from facts, and may word it with the local model.
 @app.post("/api/ask")
 def ask(a: Ask, request: Request):
     audit(request, "question", a.question)
+    # Hand over: the question, the chosen dataset, the Elasticsearch caller, the data tables, and the language model.
     return rag.answer(a.question, a.dataset, os_call, frame, summary_of, llm)
 
 
+# Serve the built dashboard files for any other path.
 if DIST:                                                    # last, so every /api route above wins
     app.mount("/", StaticFiles(directory=DIST), name="dashboard")

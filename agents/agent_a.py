@@ -17,14 +17,19 @@ import torch  # noqa: E402
 from common import AIT, OUT, Finding, ecdf_scorer, read_findings, write_findings  # noqa: E402
 from seq_lstm import Net, dev, surprises  # noqa: E402
 
+# Name of the saved model file and its output files.
 NAME = "A_openstack_seq_kalaki"
+# Event id 0 means "template never seen in training", which the model finds very surprising.
 UNKNOWN = 0                       # template ids start at 1, so 0 was never seen in training -> very surprising
+# Text that appears just before an instance id in an OpenStack line, and a word that means "this is not an id".
 # (marker before the instance id, text that means "this is not an id")
 MARKERS = [("instance: ", None), (" for instance ", None), ("/servers/", "detail"), (" domain id: ", None),
            ("/instances/", "_base"), (" Instance ", None), (" Conflict updating instance ", None), (" consumer ", None)]
+# The message templates the model was trained on, split at their <*> gaps, so a new line can be matched to one.
 TEMPLATES = [t.rstrip("\n").split("<*>") for t in open(AIT / "templates" / "OpenStack_templates.csv", encoding="utf-8")]
 
 
+# Find the VM instance id (36 characters) in one log line, or None if the line has none.
 def instance_id(line):
     for marker, skip in MARKERS:
         p = line.find(marker)
@@ -35,6 +40,7 @@ def instance_id(line):
     return None
 
 
+# Turn one log line into its template number by matching the fixed text pieces of each template in order. Unknown text gives 0.
 def event_id(line):
     p = line.find("-] ")
     msg = line[p + 2:] if p != -1 else line[line.find("ERROR ") + 6:]
@@ -65,9 +71,11 @@ def parse(path):
     return sessions, dropped
 
 
+# The model is loaded once, on first use.
 _model = None
 
 
+# Load the saved LSTM, its vocabulary size, its alarm threshold and the score calibrator (cached after the first call).
 def model():
     global _model
     if _model is None:
@@ -117,6 +125,7 @@ def run(path):
     return [f for _, f in out], stats
 
 
+# Check that this parser and scorer reproduce the original training run exactly.
 def selfcheck():
     import pandas as pd
     raw = AIT / "openstack_parisakalaki" / "openstack-logs"
@@ -135,6 +144,7 @@ def selfcheck():
     print(f"selfcheck OK: parser matches AIT on {ref.seq_id.nunique()} sessions; decisions match training on {compared}")
 
 
+# Command line: analyse the given log files, or run the self-check.
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="*")

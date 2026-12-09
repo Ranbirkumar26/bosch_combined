@@ -16,7 +16,9 @@ from config.dataset_configs import DatasetConfig
 from processing import cleaner, normalizer
 
 
+# Turns one raw log line into a structured record using the dataset's regular expression. Subclasses add the dataset's own fields.
 class BaseParser:
+    # Compile the line pattern and remember the file name, so the file's own tag (normal or abnormal) can be read from it.
     def __init__(self, config: DatasetConfig, source_file: Optional[str] = None):
         self.config = config
         self.source_file = source_file
@@ -24,6 +26,7 @@ class BaseParser:
         self._file_name = (source_file or "").replace("\\", "/").rsplit("/", 1)[-1]
         self._file_label = self._label_from_filename()
 
+    # Look up the file's tag from its name, for datasets where a whole file is normal or abnormal.
     def _label_from_filename(self) -> Optional[str]:
         for pattern, label in self.config.label_by_filename:
             if re.search(pattern, self._file_name):
@@ -48,6 +51,7 @@ class BaseParser:
             record["parse_error"] = f"exception: {exc!r}"
         return record
 
+    # Fill the fields every dataset shares: severity (raw and normalised), component, process id and message.
     def _fill(self, record: Dict, g: Dict) -> None:
         cfg = self.config
         record["severity_raw"] = g.get("level")

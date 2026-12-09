@@ -14,9 +14,11 @@ import prediction as P  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "outputs"
+# A score more than this far below its saved baseline is flagged.
 DROP = 0.05                              # a score this far below its baseline is flagged
 
 
+# Read a result file from outputs/, or None if it does not exist.
 def load(path):
     p = OUT / path
     return json.load(open(p, encoding="utf-8")) if p.exists() else None
@@ -38,10 +40,12 @@ def current_scores():
     return {k: round(float(v), 4) for k, v in s.items()}
 
 
+# Compare today's scores with the baseline: for each, the score, the baseline and whether it dropped by more than the limit.
 def compare(now, base):
     return [dict(name=k, score=v, baseline=base.get(k), dropped=k in base and v < base[k] - DROP) for k, v in now.items()]
 
 
+# Count the human verdicts per dataset ("confirmed" or "false alarm"), using only the latest verdict for each forecast.
 def verdicts():
     p, latest = OUT / "feedback.jsonl", {}
     if p.exists():
@@ -74,6 +78,7 @@ def drift(df, last_hours=7 * 24, train_share=0.6):
                 bad_share_training=round(was, 4), bad_share_recent=round(now, 4), drifted=bool(flags), reasons=flags)
 
 
+# Command line: compute today's scores, compare, check drift, write outputs/scorecard.json. It only flags; nothing is retrained.
 def main():
     now, base_path = current_scores(), OUT / "scorecard_baseline.json"
     if "--rebaseline" in sys.argv or not base_path.exists():

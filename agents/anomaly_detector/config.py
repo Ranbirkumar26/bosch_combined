@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 VERSION = "a2-0.4"
 
 
+# All detector settings in one place (a dataclass). Every value is chosen from the training period only.
 @dataclass
 class Config:
     window_min: int = 5
@@ -26,5 +27,6 @@ class Config:
         "rare_templates": ("rare_templates", 2)})
 
 
+# The three signals that can raise an alert: error share, new message types, rare message types. Log volume is used only by the load-spike gate.
 # Signals that can raise an alert. log_total is only used by the load-spike gate.
 SIGNALS = ["error_ratio", "new_templates", "rare_templates"]

@@ -1,101 +1,199 @@
 # Single-machine demo of: Vector -> Kafka -> Elasticsearch (+ Kibana). Ports bound to localhost only, security on.
 #   docker compose --env-file ../.env up -d kafka elasticsearch kibana ; python setup_elastic.py ; docker compose --env-file ../.env up -d vector ; python indexer.py
+# Docker project name. All containers are named logpulse-combined-<service>-1.
 name: logpulse-combined
+# The services (containers) that make up the stack.
 services:
+  # KAFKA: the message queue between Vector and the indexer.
   kafka:
+    # Official Apache Kafka image.
     image: apache/kafka:3.9.0
+    # Start again after a reboot or crash.
     restart: unless-stopped
+    # Port 9092 for programs on this laptop (the indexer, live agents). Bound to 127.0.0.1, so not reachable from the network.
     ports: ["127.0.0.1:9092:9092"]
+    # Kafka settings.
     environment:
+      # Broker id 1: a single broker.
       KAFKA_NODE_ID: 1
+      # One process acts as both broker and controller (no ZooKeeper).
       KAFKA_PROCESS_ROLES: broker,controller
+      # Three listeners: 29092 for containers, 9093 internal control, 9092 for the laptop.
       KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://:9093,HOST://:9092
+      # Addresses clients are told to use: containers use kafka:29092, the laptop uses 127.0.0.1:9092.
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,HOST://127.0.0.1:9092
+      # All listeners are plain text (localhost only).
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      # Which listener the controller uses.
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # The controller votes for itself (single node).
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # Brokers talk to each other on the container listener.
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # One copy of the offsets topic (single node).
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      # New topics get 3 partitions.
       KAFKA_NUM_PARTITIONS: 3
+      # Keep messages for 72 hours.
       KAFKA_LOG_RETENTION_HOURS: 72
       # retention must count from ARRIVAL: Vector stamps messages with the log time (years old) and Kafka would delete them
+      # Count message age from when Kafka received it, not from the log's own (old) timestamp.
       KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+    # Memory cap for this container.
     mem_limit: 1g
+    # Docker marks Kafka healthy only when it answers.
     healthcheck:
+      # The health test: ask the broker for its API versions.
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      # Test every 15 seconds.
       interval: 15s
+      # Each test may take 10 seconds.
       timeout: 10s
+      # Up to 20 failures before it is unhealthy (startup is slow).
       retries: 20
+  # ELASTICSEARCH: stores and searches the logs, findings, incidents and forecasts.
   elasticsearch:
+    # Official Elasticsearch 8.17 image.
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    # Restart after a reboot or crash.
     restart: unless-stopped
+    # Port 9200, reachable only from this laptop.
     ports: ["127.0.0.1:9200:9200"]
+    # Elasticsearch settings.
     environment:
+      # Single node, no cluster.
       discovery.type: single-node
+      # Login required. Passwords are set up by pipeline/setup_elastic.py.
       xpack.security.enabled: "true"
+      # HTTP without TLS is fine only on localhost.
       xpack.security.http.ssl.enabled: "false"        # localhost only; production needs TLS
+      # Password of the admin user "elastic", taken from .env. Compose refuses to start without it.
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?run with --env-file ../.env}
+      # Java memory: 2 GB.
       ES_JAVA_OPTS: -Xms2g -Xmx2g
+      # Do not stop writing when the disk is nearly full (a demo laptop).
       cluster.routing.allocation.disk.threshold_enabled: "false"
+    # Data is kept in the named volume esdata, so it survives restarts.
     volumes: ["esdata:/usr/share/elasticsearch/data"]
+    # Memory cap for this container.
     mem_limit: 4g
+    # Healthy = answers with "missing authentication", so no password is needed in this file.
     healthcheck:                                      # answering "log in first" means it is up; no password in this file
+      # The health test.
       test: ["CMD-SHELL", "curl -s http://localhost:9200 | grep -q 'missing authentication'"]
+      # Test every 15 seconds.
       interval: 15s
+      # Each test may take 10 seconds.
       timeout: 10s
+      # Up to 30 failures before it is unhealthy.
       retries: 30
+  # KIBANA: browser screens for Elasticsearch, on http://127.0.0.1:5601.
   kibana:
+    # Official Kibana 8.17 image.
     image: docker.elastic.co/kibana/kibana:8.17.0
+    # Restart after a reboot or crash.
     restart: unless-stopped
+    # Port 5601, reachable only from this laptop.
     ports: ["127.0.0.1:5601:5601"]
+    # Start only after Elasticsearch is healthy.
     depends_on:
+      # Wait for Elasticsearch's health check.
       elasticsearch: {condition: service_healthy}
+    # Memory cap for this container.
     mem_limit: 2g
+    # Docker marks Kibana healthy only when its status API answers.
     healthcheck:
+      # The health test.
       test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status > /dev/null"]
+      # Test every 20 seconds.
       interval: 20s
+      # Each test may take 10 seconds.
       timeout: 10s
+      # Up to 30 failures before it is unhealthy.
       retries: 30
+    # Kibana settings.
     environment:
+      # Where Elasticsearch is, inside Docker.
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      # Kibana logs in as its own internal user.
       ELASTICSEARCH_USERNAME: kibana_system
+      # That user's password, from .env.
       ELASTICSEARCH_PASSWORD: ${KIBANA_PASSWORD:?run with --env-file ../.env}
+      # Key that encrypts Kibana's saved objects, from .env.
       XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_KEY}
+  # VECTOR: collects log lines, parses them and sends them to Kafka.
   vector:
+    # Official Vector image.
     image: timberio/vector:0.45.0-debian
+    # Vector's status API, reachable only from this laptop (the dashboard checks it).
     ports: ["127.0.0.1:8686:8686"]
+    # Start only after Kafka is healthy.
     depends_on:
+      # Wait for Kafka's health check.
       kafka: {condition: service_healthy}
+    # Memory cap for this container.
     mem_limit: 512m
+    # Files mounted into the container, read-only.
     volumes:
+      # The Vector configuration (pipeline/vector.yaml).
       - ./vector.yaml:/etc/vector/vector.yaml:ro
+      # The script that prints the log lines (pipeline/emit.sh).
       - ./emit.sh:/etc/vector/emit.sh:ro
+      # LogHub sample logs (HDFS).
       - ../loghub:/loghub:ro
+      # OpenStack and BGL raw logs.
       - ../data/raw:/data:ro
+  # APP: the dashboard and API (app/api.py) on http://127.0.0.1:8000. Includes the Advisor (agents/rag.py).
   app:                                   # dashboard + API on http://127.0.0.1:8000, back after a reboot
+    # Built from the Dockerfile at the repository root. The code is copied into the image, so changing a file on disk does not change the running app until it is rebuilt.
     build: {context: .., dockerfile: Dockerfile}
+    # Restart after a reboot or crash.
     restart: unless-stopped
+    # Port 8000, reachable only from this laptop.
     ports: ["127.0.0.1:8000:8000"]
+    # Memory cap for this container.
     mem_limit: 3g
+    # Docker marks the app healthy only when /healthz answers.
     healthcheck:
+      # The health test: request /healthz.
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
+      # Test every 15 seconds.
       interval: 15s
+      # Each test may take 10 seconds.
       timeout: 10s
+      # Up to 10 failures before it is unhealthy.
       retries: 10
+    # Settings the app needs.
     environment:                          # only what the API needs; the .env file itself never enters the image
+      # Where Elasticsearch is, inside Docker.
       ELASTIC_URL: http://elasticsearch:9200
+      # Where Kafka is, inside Docker.
       KAFKA_BROKERS: kafka:29092
+      # Where Vector is, so the dashboard can show it running.
       VECTOR_HOST: vector
+      # Where the local language model (Ollama) runs: on the laptop itself, outside Docker.
       OLLAMA_URL: http://host.docker.internal:11434
+      # Password of the read-only Elasticsearch user, from .env.
       LOGPULSE_READER_PASSWORD: ${LOGPULSE_READER_PASSWORD:-}
+      # Only the local model is used for wording answers. Nothing is sent to a cloud service.
       LLM_CHAIN: ollama                   # local model only; nothing leaves this machine
+      # Which local model to use (default qwen2.5:7b-instruct).
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b-instruct}
+      # Optional dashboard password. Empty means no login.
       LOGPULSE_DASHBOARD_PASSWORD: ${LOGPULSE_DASHBOARD_PASSWORD:-}   # empty = no password
+    # Lets the container reach services running on the laptop (Ollama).
     extra_hosts: ["host.docker.internal:host-gateway"]
+    # Folders mounted into the app.
     volumes:
+      # Data files, read-only.
       - ../data:/app/data:ro
+      # LogHub samples, read-only.
       - ../loghub:/app/loghub:ro
+      # Agent results. Writable: the app records feedback and audit lines here.
       - ../outputs:/app/outputs
+      # The team dashboard's data files, read-only.
       - ../Dashboard_code/01a24f45-2bd9-7643-80c9-febe689ba1bd/data:/app/Dashboard_code/01a24f45-2bd9-7643-80c9-febe689ba1bd/data:ro
+# Named volumes.
 volumes:
+  # Storage for Elasticsearch data.
   esdata:

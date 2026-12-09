@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+# Where the settings file is (.env at the repository root, never committed).
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -30,7 +31,9 @@ def load_env(path=ENV_FILE):
             if sep and v and not k.startswith("#"):
                 os.environ.setdefault(k.strip(), v)
 
+# The only actions the model may pick. Any other answer is rejected.
 ACTIONS = ["restart service", "scale out", "free memory", "add workers or shed load", "inspect logs", "no action"]
+# Phrases that look like instructions hidden in log text ("ignore previous...", "system prompt" and so on). They are removed before the text is shown to a model.
 INJ = re.compile(r"(ignore|disregard|forget)\s+(all\s+|any\s+)?(previous|prior|above|earlier)|system prompt|you are (now|a)\b|"
                  r"</?(system|assistant|user|evidence)>|<\|.*?\|>|\b(assistant|system)\s*:|reveal .{0,20}(prompt|key|secret)|"
                  r"override|jailbreak|new instructions", re.I)
@@ -43,10 +46,13 @@ def sanitize(text, limit=240):
     return t.replace("`", "'"), n
 
 
+# Rate limiter. Each call takes one token. Tokens refill at a steady rate, so a provider is never called faster than its limit.
 class TokenBucket:
+    # Set the refill rate, the capacity and the current number of tokens.
     def __init__(self, rate, cap):
         self.rate, self.cap, self.tok, self.t, self.lk = rate, cap, cap, time.monotonic(), threading.Lock()
 
+    # Wait up to timeout seconds for a token. Returns False if none became free.
     def acquire(self, timeout=10):
         end = time.monotonic() + timeout
         while True:
@@ -61,16 +67,21 @@ class TokenBucket:
             time.sleep(0.02)
 
 
+# Circuit breaker. After a few failures in a row the provider is skipped for a cool-down period, so a dead service does not slow every request.
 class Breaker:
+    # Set how many failures open it and how long it stays open.
     def __init__(self, fails=3, cool=60):
         self.fails, self.cool, self.n, self.open_until = fails, cool, 0, 0.0
 
+    # May this provider be called now?
     def allow(self):
         return time.monotonic() >= self.open_until      # open -> no calls; after cool-down one probe is allowed (half-open)
 
+    # A call worked: reset the failure count.
     def ok(self):
         self.n = 0
 
+    # A call failed: count it, and open the breaker after enough failures.
     def bad(self):
         self.n += 1
         if self.n >= self.fails:
@@ -113,13 +124,16 @@ def validate(raw, allowed_ids):
     return o
 
 
+# One language-model service: its address, headers, how to build the request body, and how to read the reply.
 class Provider:
+    # Store the settings and give it its own rate limiter and breaker.
     def __init__(self, name, url, headers, body, extract, rate=0.5, cap=2):
         self.name, self.url, self.headers, self.body, self.extract = name, url, headers, body, extract
         self.bucket, self.breaker = TokenBucket(rate, cap), Breaker()
         self.timeout = self.deadline = None              # None = use the Client defaults
 
 
+# Build the list of providers that are configured. The local Ollama model is always present; hosted ones (Gemini, OpenRouter, Groq) appear only if a key is set in .env and LLM_CHAIN names them.
 def providers():
     load_env()
     env, out = os.environ.get, {}
@@ -150,17 +164,21 @@ def providers():
     return out
 
 
+# Raised for a temporary failure (too many requests, server error, timeout): worth retrying.
 class Transient(Exception):
     pass
 
 
+# Calls the providers in order with retries, a cache, rate limits and breakers, and checks every reply. Falls back to plain rules if nothing is acceptable.
 class Client:
+    # Set the retry rules and the order of providers (LLM_CHAIN, default: only the local model).
     def __init__(self, chain=None, retries=4, base=1.0, cap=8.0, deadline=25.0, timeout=15.0):
         P = providers()
         self.chain = [P[n] for n in (chain or os.environ.get("LLM_CHAIN", "ollama").split(",")) if n in P]
         self.retries, self.base, self.cap, self.deadline, self.timeout = retries, base, cap, deadline, timeout
         self.cache, self.log = {}, []
 
+    # Send one request to one provider and return the text of its reply. Temporary failures become Transient; other errors are raised.
     def _post(self, p, system, user):
         req = urllib.request.Request(p.url, json.dumps(p.body(system, user)).encode(),
                                      {"Content-Type": "application/json", **p.headers})
@@ -175,6 +193,7 @@ class Client:
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             raise Transient(None)
 
+    # Call one provider with retries: wait for a rate-limit token, try, back off with random jitter on temporary failures, and stop at the deadline.
     def _call(self, p, system, user):
         end = time.monotonic() + (p.deadline or self.deadline)
         for k in range(self.retries):

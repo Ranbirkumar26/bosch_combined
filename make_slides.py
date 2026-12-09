@@ -16,10 +16,12 @@ OUT = ROOT / "outputs"
 INK, MUTED, ACCENT, DANGER, PAPER, SAND = (RGBColor.from_string(c) for c in ("16211E", "5B6660", "0B6F68", "B3272D", "F7F5EE", "C9BFA8"))
 
 
+# Read a result file from outputs/.
 def load(path):
     return json.load(open(OUT / path, encoding="utf-8"))
 
 
+# Add an empty slide with the common background and accent bar, plus a title (and optional subtitle).
 def slide(prs, title, subtitle=None):
     s = prs.slides.add_slide(prs.slide_layouts[6])
     s.background.fill.solid()
@@ -47,6 +49,7 @@ def text(s, x, y, w, h, lines, size=16, color=INK, bold=False, font=None):
             p.font.name = font
 
 
+# Add a table to a slide, with column widths and text size.
 def table(s, x, y, widths, rows, size=14):
     t = s.shapes.add_table(len(rows), len(widths), Inches(x), Inches(y), Inches(sum(widths)), Inches(0.42 * len(rows))).table
     for j, w in enumerate(widths):
@@ -62,6 +65,7 @@ def table(s, x, y, widths, rows, size=14):
             p.font.color.rgb = RGBColor(255, 255, 255) if i == 0 else INK
 
 
+# Add a bar chart to a slide (one series per bar colour, optionally as percentages).
 def bars(s, x, y, w, h, categories, series, percent=True, horizontal=False):
     data = CategoryChartData()
     data.categories = categories
@@ -85,6 +89,7 @@ def bars(s, x, y, w, h, categories, series, percent=True, horizontal=False):
         series_.format.fill.fore_color.rgb = color
 
 
+# Build the slide deck from the saved results (scorecards, forecasts, incidents, coverage). Every number comes from outputs/, nothing is typed in.
 def build(path):
     card, early, boot = load("scorecard_bgl.json"), load("precursors.json"), load("openstack_timing.json")
     lab, risk = load("risk/Lab.json")["metrics"], load("risk/BGL.json")["metrics"]["model"]

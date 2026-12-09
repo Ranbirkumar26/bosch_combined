@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 SEVERITY_ORDER = ["DEBUG", "INFO", "WARNING", "ERROR", "FATAL", "UNKNOWN"]
 
 
+# Keep only lines that were parsed and have a time.
 def _valid(df: pd.DataFrame) -> pd.DataFrame:
     return df[(df["parse_status"] != "failed") & df["timestamp"].notna()]
 
@@ -74,6 +75,7 @@ def template_window_matrix(df: pd.DataFrame, freq: str = "5min", top_k: int = 30
     return m.reset_index()
 
 
+# Summary of one run: number of lines, parse success, time span, severities, top components and templates, busiest windows. Only counts; no anomaly decisions.
 def compute_summary(df: pd.DataFrame, templates: pd.DataFrame, windows: pd.DataFrame,
                     dataset: str, source_path: str, window: str, meta: Optional[dict] = None) -> Dict:
     total = int(len(df))
@@ -149,6 +151,7 @@ def summary_text(s: Dict) -> str:
     return "\n".join(lines)
 
 
+# Draw the optional charts (severity, top templates, volume over time) and save them as images.
 def make_plots(df: pd.DataFrame, templates: pd.DataFrame, windows: pd.DataFrame, out_dir, top_n: int = 10) -> List[Path]:
     import matplotlib
 
@@ -188,12 +191,14 @@ def make_plots(df: pd.DataFrame, templates: pd.DataFrame, windows: pd.DataFrame,
     return paths
 
 
+# Size of one time window, as text.
 def summary_window(windows: pd.DataFrame) -> str:
     if len(windows) < 2:
         return "time"
     return str(windows["window_start"].iloc[1] - windows["window_start"].iloc[0])
 
 
+# Save a chart as an image and close it.
 def _save(fig, path: Path) -> Path:
     import matplotlib.pyplot as plt
 

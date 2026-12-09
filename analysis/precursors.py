@@ -33,6 +33,7 @@ MIN_MOMENTS, MIN_LIFT = 5, 3.0          # message families, chosen on training
 MIN_ALERTS, MIN_RATE_X = 20, 2.0        # alert kinds: enough training alerts and this many times the average rate
 
 
+# Give each failure episode a "failure moment" number: episodes closer together than the gap are one moment, because one fault on many racks is one failure.
 def moment_ids(eps: pl.DataFrame) -> dict:
     e = eps.sort("start")
     ids, last, k = {}, None, -1
@@ -75,10 +76,12 @@ def family_stats(hits: pl.DataFrame, win: pl.DataFrame) -> pl.DataFrame:
         (pl.col("n_before") / (pl.col("n_before") + pl.col("n_other"))).round(3).alias("hit_rate"))
 
 
+# Round the numbers in a table and turn it into plain records for JSON.
 def rows(df):
     return [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()} for r in df.iter_rows(named=True)]
 
 
+# Measure which message types and signals appear in the hour before BGL failures, compared with normal hours. Writes outputs/precursors.json.
 def main():
     windows = pl.read_parquet(DATA / "windows_5m_rack.parquet")
     _, split = prepare(windows, Config())

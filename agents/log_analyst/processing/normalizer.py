@@ -27,10 +27,12 @@ def normalize_severity(raw: Optional[str], mapping: dict) -> str:
     return mapping.get(raw.strip().upper(), "UNKNOWN")
 
 
+# Turn the digits after a decimal point into a fraction of a second.
 def _fraction(digits: str) -> float:
     return float("0." + digits)
 
 
+# Midnight (UTC) of a date as a Unix time, cached because many lines share a date.
 def _midnight_epoch(date_text: str, fmt: str) -> float:
     key = (date_text, fmt)
     if key not in _date_cache:

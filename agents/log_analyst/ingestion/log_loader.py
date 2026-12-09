@@ -23,6 +23,7 @@ from processing import cleaner
 log = logging.getLogger(__name__)
 
 
+# Open a log file as text, also if it is gzip-compressed. Unreadable bytes are replaced, not fatal.
 def open_text(path):
     p = Path(path)
     if p.suffix == ".gz":
@@ -67,6 +68,7 @@ def detect_dataset(path, sample_lines: int = 200, min_ratio: float = 0.8) -> str
     return best_name
 
 
+# Turn a list of parsed records into a table with a proper time column.
 def records_to_frame(records: List[dict]) -> pd.DataFrame:
     df = pd.DataFrame.from_records(records, columns=EVENT_COLUMNS)
     ts = pd.to_datetime(df["timestamp_epoch"], unit="s", utc=True).dt.round("us")  # drop float noise
@@ -74,6 +76,7 @@ def records_to_frame(records: List[dict]) -> pd.DataFrame:
     return df
 
 
+# Read a log file in chunks and yield one table per chunk, so a big file never has to fit in memory.
 def iter_event_frames(
     path,
     dataset: Optional[str] = None,

@@ -20,14 +20,20 @@ import recommend as R  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / "data" / "lab"
+# Look 20 seconds ahead; a response over 500 ms counts as slow.
 HORIZON, SLO_MS = 20, 500
+# Pattern of a memory/CPU reading line printed by the lab service.
 M_LINE = re.compile(r"^M t=([\d.]+) mem=([\d.]+) cpu=([\d.]+)")
+# Pattern of an application log line (time, level, message).
 L_LINE = re.compile(r"^L t=([\d.]+) (\w+) \S+ (.*)")
+# Features from the logs, with the sentence used to explain each one.
 LOG_FEATURES = [("lat_now", "average response {v:,.0f} ms"), ("lat_slope", "response time rose {v:,.0f} ms in 8 s"),
                 ("warns", "{v:,.0f} warning(s) in 10 s"), ("errors", "{v:,.0f} error line(s) in 10 s")]
+# Features from memory and CPU readings, with their explanation sentences.
 METRIC_FEATURES = [("mem", "memory at {v:,.0f}% of its limit"), ("mem_slope", "memory grew {v:,.1f} points in 8 s"),
                    ("mem_steady", "memory climbed in {v:.0%} of the last 8 seconds"),
                    ("cpu", "CPU at {v:,.0f}% of its limit"), ("cpu_slope", "CPU rose {v:,.0f} points in 8 s")]
+# Features that are put on a log scale because they can be very large.
 LOG_SCALE = {"lat_now", "lat_slope"}
 
 
@@ -73,6 +79,7 @@ def read_run(run, folder=LAB):
     return t, logs, fail, what
 
 
+# Per-second features: smoothed response time and how fast it rises, warnings and errors in the last 10 seconds, memory and CPU level and slope, and how steadily memory climbs (a leak climbs every second, a harmless spike jumps once).
 def features(t):
     lat = t.lat.rolling(3, min_periods=1).mean()
     f = pd.DataFrame(index=t.index)
@@ -88,10 +95,12 @@ def features(t):
     return f
 
 
+# Turn the features into the number table the model needs (log scale where listed).
 def matrix(f, names):
     return np.column_stack([np.log1p(f[n].values) if n in LOG_SCALE else f[n].values for n, _ in names]).astype(float)
 
 
+# Train on the training runs, choose the alarm level on the validation runs, and score the test runs: precision, recall, how many failures were warned before they happened, and false alarms in healthy runs.
 def evaluate(parts, names):
     cat = lambda rs: (np.vstack([matrix(r["f"][r["ok"]], names) for r in rs]), np.concatenate([r["y"][r["ok"]] for r in rs]))
     (Xtr, ytr), (Xv, yv), (Xt, yt) = cat(parts["train"]), cat(parts["val"]), cat(parts["test"])
@@ -130,10 +139,12 @@ def evaluate(parts, names):
     return raw, alarms
 
 
+# Counts of one test set, in the pooled format.
 def summarise(result):
     return pool([result[0]])
 
 
+# Add up the counts of one or more test sets into one result.
 def pool(folds):
     """add up the counts from one or more test sets."""
     tp, al_n, pos = (sum(f[k] for f in folds) for k in ("tp", "alarms", "positives"))
@@ -214,6 +225,7 @@ def replay(test, model, names):
     return out
 
 
+# Load every recorded run in a folder with its features, its failure time (if any) and its yes/no target "fails within 20 seconds".
 def load_runs(folder):
     path = folder / "runs.json"
     data = []
@@ -227,6 +239,7 @@ def load_runs(folder):
     return data
 
 
+# Memory feature choice: plain level or level only while climbing. Chosen on the validation runs, never on the test runs.
 # memory: the plain level made every harmless job that grabs memory look dangerous; the second choice counts the level
 # only as far as it has been climbing. Which to use is decided on the validation runs, never on the test runs.
 CHOICES = {"memory level": METRIC_FEATURES,
@@ -234,6 +247,7 @@ CHOICES = {"memory level": METRIC_FEATURES,
                                            for n, t in METRIC_FEATURES]}
 
 
+# The whole lab experiment: train, choose, test, replay, save the model for the live agent, and write outputs/risk/Lab.json.
 def main():
     train, val = load_runs(LAB), load_runs(ROOT / "data" / "lab_quiet")
     test = load_runs(ROOT / "data" / "lab_test")

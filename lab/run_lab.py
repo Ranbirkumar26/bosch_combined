@@ -18,10 +18,12 @@ SECONDS, PARALLEL = 130, int(os.environ.get("LAB_PARALLEL", "8"))
 PROFILE = os.environ.get("LAB_PROFILE", "orders")
 
 
+# Run a docker command and capture its output.
 def docker(*args, check=True):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
+# Record one lab run: start a limited container (200 MB, half a CPU, no network) with one fault kind, wait for it to end, save its output and exit state.
 def one(job):
     kind, seed = job
     name = f"lp-lab-{kind}-{seed}"

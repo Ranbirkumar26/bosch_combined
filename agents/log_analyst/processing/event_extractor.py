@@ -38,11 +38,13 @@ EMPTY_TEMPLATE = "<EMPTY>"
 class Masker:
     """Replace variable substrings by <*>. Results are cached per message."""
 
+    # Prepare the masking rules: the dataset's own rules first, then the common ones (numbers, ids, addresses).
     def __init__(self, cfg: DatasetConfig, extra: Iterable[str] = ()):
         patterns = tuple(cfg.extra_masks) + tuple(extra) + COMMON_MASKS  # specific first
         self._rx = [re.compile(p) for p in patterns]
         self._cache: Dict[str, str] = {}
 
+    # Replace the variable parts of a message (numbers, ids, addresses) with a wildcard, so lines with the same wording look identical. Results are cached.
     def __call__(self, text: str) -> str:
         out = self._cache.get(text)
         if out is None:
@@ -64,6 +66,7 @@ class MiniDrain:
 
     name = "mini-drain"
 
+    # Small built-in template learner, used when Drain3 is not installed. Sets how similar two lines must be to share a template.
     def __init__(self, sim_th: float = 0.5):
         self.sim_th = sim_th
         self._groups: Dict[tuple, List[int]] = {}
@@ -71,11 +74,13 @@ class MiniDrain:
         self._size: Dict[int, int] = {}
         self._next = 1
 
+    # Group key for a line: its length and its first word (or a wildcard if that word contains a digit).
     @staticmethod
     def _key(tokens: List[str]) -> tuple:
         first = tokens[0]
         return (len(tokens), WILDCARD if _has_digit(first) else first)
 
+    # Find the existing template most similar to this line, or None if none is similar enough.
     def _best(self, tokens: List[str]) -> Optional[int]:
         best, best_sim, best_params = None, -1.0, -1
         n = len(tokens)
@@ -91,6 +96,7 @@ class MiniDrain:
                 best, best_sim, best_params = cid, sim, params
         return best if best is not None and best_sim >= self.sim_th else None
 
+    # Learn one line: join the best matching template (turning differing words into wildcards) or start a new template. Returns the template number.
     def learn(self, text: str) -> int:
         tokens = text.split()
         cid = self._best(tokens)
@@ -108,6 +114,7 @@ class MiniDrain:
             self._size[cid] += 1
         return cid
 
+    # Find the template for a line without changing anything.
     def match(self, text: str) -> Optional[Tuple[int, str]]:
         tokens = text.split()
         cid = self._best(tokens)
@@ -119,6 +126,7 @@ class Drain3Backend:
 
     name = "drain3"
 
+    # Drain3 backend (a well-known template miner). Sets how similar lines must be and how deep its tree goes.
     def __init__(self, sim_th: float = 0.5, depth: int = 4):
         from drain3 import TemplateMiner  # ImportError -> caller falls back
         from drain3.template_miner_config import TemplateMinerConfig
@@ -129,9 +137,11 @@ class Drain3Backend:
         cfg.profiling_enabled = False
         self._tm = TemplateMiner(config=cfg)
 
+    # Learn one line and return its template number.
     def learn(self, text: str) -> int:
         return self._tm.add_log_message(text)["cluster_id"]
 
+    # Find the template for a line without learning it.
     def match(self, text: str) -> Optional[Tuple[int, str]]:
         cluster = self._tm.match(text, full_search_strategy="fallback")
         return None if cluster is None else (cluster.cluster_id, cluster.get_template())
@@ -141,11 +151,13 @@ class Drain3Backend:
 class TemplateRegistry:
     """template string -> stable event id. Persist it to keep ids across runs."""
 
+    # Keeps template ids stable: the same template text always gets the same id (E1, E2 and so on), also across runs if the registry is saved.
     def __init__(self, mapping: Optional[Dict[str, str]] = None):
         self.mapping: Dict[str, str] = dict(mapping or {})
         nums = [int(v[1:]) for v in self.mapping.values() if v[1:].isdigit()]
         self._next = (max(nums) if nums else 0) + 1
 
+    # Return the id for a template, creating the next free id if it is new.
     def id_for(self, template: str) -> str:
         eid = self.mapping.get(template)
         if eid is None:
@@ -154,22 +166,27 @@ class TemplateRegistry:
             self.mapping[template] = eid
         return eid
 
+    # Save the registry to a JSON file.
     def save(self, path) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(json.dumps(self.mapping, indent=1, ensure_ascii=False), encoding="utf-8")
 
+    # Load a saved registry, or start an empty one.
     @classmethod
     def load(cls, path) -> "TemplateRegistry":
         p = Path(path)
         return cls(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else cls()
 
 
+# Learns message templates and gives each line an event id. Uses Drain3 if available, else the small built-in learner.
 class TemplateExtractor:
+    # Choose the backend and attach the registry.
     def __init__(self, backend: str = "auto", sim_th: float = 0.5, depth: int = 4,
                  registry: Optional[TemplateRegistry] = None):
         self.registry = registry or TemplateRegistry()
         self.backend = self._make_backend(backend, sim_th, depth)
 
+    # Create the backend: Drain3 if possible, otherwise the built-in one (unless Drain3 was demanded).
     @staticmethod
     def _make_backend(backend: str, sim_th: float, depth: int):
         if backend in ("auto", "drain3"):
@@ -181,10 +198,12 @@ class TemplateExtractor:
                 log.warning("drain3 is not installed -> using the built-in MiniDrain backend")
         return MiniDrain(sim_th)
 
+    # Name of the template method in use.
     @property
     def backend_name(self) -> str:
         return self.backend.name
 
+    # Learn templates from a list of masked messages.
     def fit(self, masked_texts: Iterable[str]) -> None:
         for text in masked_texts:
             if text:
@@ -252,6 +271,7 @@ def annotate_events(df: pd.DataFrame, cfg: DatasetConfig, extractor: Optional[Te
     return df, extractor
 
 
+# Build the template table: for each template its count, share, first and last time, components, worst severity and an example line.
 def build_template_table(df: pd.DataFrame) -> pd.DataFrame:
     cols = ["event_id", "event_template", "count", "pct", "first_seen", "last_seen",
             "n_components", "top_severity", "example_line_no", "example_message"]

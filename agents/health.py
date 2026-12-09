@@ -10,6 +10,7 @@ RANK = {"Incident": 3, "At risk": 2, "Watch": 1, "Healthy": 0}
 RECENT = timedelta(days=7)      # a status looks only at the last 7 days of the data; older trouble does not stay red
 
 
+# Read a result file from outputs/, or return the default if it does not exist.
 def _load(path, default):
     p = OUT / path
     return json.load(open(p, encoding="utf-8")) if p.exists() else default
@@ -28,6 +29,7 @@ def board(dataset, verdicts=(), limit=24):
     stamps = [f["window_start"] for f in summary.get("findings", [])] + [f["at"] for f in forecasts] + [i["end"] for i in incidents]
     latest = max(map(when, stamps), default=None)
 
+    # Record a status for one server. A worse status replaces a better one. Trouble older than 7 days before the end of the data is shown as healthy. BGL nodes are grouped by midplane.
     def put(name, status, reason, as_of, section):
         name = key(name)
         if dataset == "BGL" and (not name.startswith("R") or name[3:5] != "-M"):
@@ -38,12 +40,15 @@ def board(dataset, verdicts=(), limit=24):
         if old is None or RANK[status] > RANK[old["status"]]:
             items[name] = dict(name=name, status=status, reason=reason, as_of=str(as_of)[:16], section=section)
 
+    # Start every service as Healthy (not for BGL, which is grouped by midplane).
     for service in summary.get("services", {}) if dataset != "BGL" else []:
         put(service, "Healthy", "no problem flagged", summary["time_range"][1], "anomalies")
+    # Findings make a server "Watch".
     for f in summary.get("findings", []):
         if f["type"] != "normal_spike":
             put(f["service"] if dataset != "BGL" else f["server"], "Watch", f["story"]["what"], f["window_start"], "anomalies")
     false_alarms = {(v["server"], v["at"]) for v in verdicts if v["dataset"] == dataset and v["verdict"] == "false_alarm"}
+    # Forecasts make a server "At risk", unless a person marked the forecast a false alarm.
     for f in forecasts:
         if f["tier"] == "Low":
             continue
@@ -52,6 +57,7 @@ def board(dataset, verdicts=(), limit=24):
             put(f["server"], "Watch", "risk forecast marked false alarm by a reviewer", f["at"], "risk")
         else:
             put(f["server"], "At risk", f"{f['tier']} risk: {why}", f["at"], "risk")
+    # Incidents make a server "Incident". One fault that hits 20 or more nodes becomes one "Shared fault" tile, not a red tile everywhere.
     shared = []                       # one fault hitting many nodes is ONE problem: its own tile, not a red tile everywhere
     for i in sorted(incidents, key=lambda i: i["end"], reverse=True):      # newest reason wins
         if i["severity"] != "High":

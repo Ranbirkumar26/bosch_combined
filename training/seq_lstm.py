@@ -13,7 +13,9 @@ MAXLEN = 512
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 
 
+# The sequence model (DeepLog style): an embedding and a two-layer LSTM that predicts the next event from the events before it.
 class Net(nn.Module):
+    # Set the vocabulary size and the layer sizes.
     def __init__(s, v, e=32, h=64):
         super().__init__()
         s.v = v
@@ -21,10 +23,12 @@ class Net(nn.Module):
         s.lstm = nn.LSTM(e, h, num_layers=2, batch_first=True)
         s.out = nn.Linear(h, v)
 
+    # Run a batch of event sequences through the network.
     def forward(s, x):
         return s.out(s.lstm(s.emb(x))[0])
 
 
+# Pad sequences to one length so they can be processed as a batch.
 def batchify(seqs, v):
     L = min(max(len(x) for x in seqs), MAXLEN)
     X = torch.full((len(seqs), L), v, dtype=torch.long)
@@ -50,6 +54,7 @@ def surprises(net, seqs, v, bs=256):
     return res
 
 
+# Train the sequence model on normal sessions, choose the alarm level on validation sessions and write the model, its scores and its findings.
 def run(agent, dataset, dirs, prefix, epochs=15, max_train=50000, seed=0, hidden=64):
     random.seed(seed); torch.manual_seed(seed); np.random.seed(seed)
     normal, abnormal = {}, {}
@@ -77,6 +82,7 @@ def run(agent, dataset, dirs, prefix, epochs=15, max_train=50000, seed=0, hidden
             opt.zero_grad(); loss.backward(); opt.step(); tot += loss.item()
         print(f"epoch {ep} loss {tot / max(len(tr) // 128, 1):.4f}")
 
+    # Raw anomaly score of each session: the highest "surprise" of any event in it.
     def raw_of(ids):
         S = surprises(net, [allseq[i] for i in ids], v)
         return [float(s.max()) if len(s) else 0.0 for s in S], S

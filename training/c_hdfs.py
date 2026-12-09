@@ -32,6 +32,7 @@ NAME = "C_hdfs_pca" + (f"_s{a.seed}" if a.seed else "")
 lab = lambda i: int(i in abnormal)
 
 
+# Count matrix: one row per HDFS block, one column per event type.
 def X(ids):
     m = np.zeros((len(ids), v), dtype=np.float32)
     for r, i in enumerate(ids):
@@ -44,6 +45,7 @@ Xtr = X(sp["train"])
 pca = PCA(n_components=0.95, random_state=0).fit(Xtr)          # keep 95% variance
 
 
+# Squared prediction error: how far a block's event mix is from the normal subspace found by PCA.
 def spe(M):                                                      # squared prediction error = distance to normal subspace
     return ((M - pca.inverse_transform(pca.transform(M))) ** 2).sum(1)
 

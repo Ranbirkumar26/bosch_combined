@@ -33,11 +33,13 @@ from processing.event_extractor import (TemplateExtractor, TemplateRegistry, ann
 log = logging.getLogger(__name__)
 
 
+# Make a time zone-aware UTC time from any time value.
 def _utc(x) -> pd.Timestamp:
     t = pd.Timestamp(x)
     return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
 
 
+# Everything Agent 1 produces for one log file: the parsed events, the message templates, a summary, and views for the other agents.
 @dataclass
 class Agent1Result:
     dataset: str
@@ -51,6 +53,7 @@ class Agent1Result:
     _windows: Optional[pd.DataFrame] = field(default=None, repr=False)
 
     # ---- views for the other agents ------------------------------------------------------
+    # Per-window counts (total, errors, new templates and so on), calculated once and reused.
     def window_features(self, freq: Optional[str] = None) -> pd.DataFrame:
         if freq is None or freq == self.window:
             if self._windows is None:
@@ -58,12 +61,15 @@ class Agent1Result:
             return self._windows
         return stats.window_counts(self.events, freq)
 
+    # Window by message-template count table (the 30 most common templates), used for forecasting.
     def template_matrix(self, freq: Optional[str] = None, top_k: int = 30) -> pd.DataFrame:
         return stats.template_window_matrix(self.events, freq or self.window, top_k)
 
+    # The lines that could not be parsed.
     def failures(self) -> pd.DataFrame:
         return self.events[self.events["parse_status"] != "success"]
 
+    # Select events by severity, component, template id and time range.
     def get_events(self, severity=None, component=None, event_id=None, start=None, end=None,
                    limit: Optional[int] = None) -> pd.DataFrame:
         d = self.events
@@ -79,6 +85,7 @@ class Agent1Result:
             d = d[d["timestamp"] < _utc(end)]
         return d.head(limit) if limit else d
 
+    # Pick a few raw log lines as evidence, with their line numbers, so every claim can be checked.
     def evidence(self, limit: int = 5, **filters) -> List[dict]:
         rows = self.get_events(limit=limit, **filters)
         return [{"log_id": f"L-{r.line_no}", "line_no": int(r.line_no),
@@ -86,10 +93,12 @@ class Agent1Result:
                  "severity": r.severity, "component": r.component, "event_id": r.event_id,
                  "raw_message": r.raw_message} for r in rows.itertuples()]
 
+    # The summary as readable text.
     def summary_text(self) -> str:
         return stats.summary_text(self.summary)
 
     # ---- export ----------------------------------------------------------------------------
+    # Write all results to a folder: events, templates, windows, parse failures, summary and optional plots.
     def export(self, out_dir, plots: bool = True) -> Path:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
@@ -113,6 +122,7 @@ class Agent1Result:
         return out
 
 
+# Run Agent 1 on one log file: detect the dataset, parse every line, mark duplicates, learn message templates, count per window, and build the summary. Optionally write the results to a folder.
 def run_agent1(path, dataset: Optional[str] = None, out_dir=None, max_lines: Optional[int] = None,
                skip_lines: int = 0, window: str = "5min", chunk_size: int = 100_000,
                drop_duplicates: bool = False, registry_path=None, backend: str = "auto",

@@ -18,7 +18,9 @@ from parsers.base_parser import BaseParser
 _LOCATION_RE = re.compile(r"^(R[0-9A-Z]{2})(?:-(M\d))?")
 
 
+# Parser for BGL (Blue Gene/L supercomputer) lines.
 class BGLParser(BaseParser):
+    # Add the BGL fields: the node, used as source and session, and the line's own normal/abnormal tag, kept only for scoring.
     def enrich(self, record: Dict, g: Dict) -> None:
         node = g["node"]
         record["source"] = node

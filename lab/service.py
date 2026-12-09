@@ -25,10 +25,12 @@ RATE, COST_MS, BASE_MB = (14, 0.005, 60) if PROFILE == "catalog" else (6, 0.012,
 baseline = bytearray(os.urandom(1024)) * (BASE_MB * 1024)
 
 
+# Print one application log line in the format the agents read (time, level, service, message).
 def log(level, msg):
     print(f"L t={now():.1f} {level} orders-api {msg}", flush=True)
 
 
+# Burn some CPU to simulate work for one request.
 def work(n):
     x = 0
     for i in range(n):
@@ -41,11 +43,13 @@ work(300_000)
 ITER = max(int(300_000 * COST_MS / (time.perf_counter() - t0)), 10_000)     # about COST_MS of CPU per request on this machine
 
 
+# Read a value from the container's cgroup files (its memory and CPU limits and usage).
 def cg(name):
     with open(f"/sys/fs/cgroup/{name}") as f:
         return f.read()
 
 
+# Background thread: once a second, print the container's memory and CPU use as a percentage of its limits.
 def sampler():
     limit = int(cg("memory.max"))
     cpus = float(os.environ.get("CPU_LIMIT", "0.5"))
@@ -68,12 +72,14 @@ def sampler():
         last_u, last_t = u, t
 
 
+# Background thread: requests arrive at random times (a Poisson process).
 def arrivals():
     while True:
         jobs.put(now())
         time.sleep(rng.expovariate(RATE))
 
 
+# How long the (pretend) dependency takes. In the "slow_dependency" fault it grows over time.
 def dependency_ms():
     base = rng.uniform(10, 30)
     if KIND == "slow_dependency" and now() > fault_at:
@@ -81,6 +87,7 @@ def dependency_ms():
     return base
 
 
+# Worker thread: take a request, do the work, wait for the dependency, print how long it all took.
 def worker():
     while True:
         arrived = jobs.get()

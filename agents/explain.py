@@ -13,6 +13,7 @@ for r in RULES:
     r["rx"] = re.compile(r["match"])
 
 
+# First matching cause rule for a message, or None. Rules are in causes.json (a pattern, a category, a likely cause, what to check).
 def rule_for(text):
     for r in RULES:
         if r["rx"].search(text):
@@ -69,6 +70,7 @@ def points_to(rows):
                 matched_share=round(matched[best] / total, 3), also=also, highlight=words)
 
 
+# Turn a start time and bucket length into words, for example "between 14:00 and 14:05 on 3 Nov 2005".
 def _when(start, bucket):
     s = pd.Timestamp(start)
     e = s + pd.Timedelta(bucket)
@@ -79,6 +81,7 @@ LEVEL_MEANS = {"FATAL": "FATAL: something stopped working", "ERROR": "ERROR: an 
                "WARN": "WARN: something went wrong but the system carried on"}
 
 
+# Name the kinds of things that appear in the rows (data blocks, VM instances, network addresses, nodes) with counts.
 def _entities(rows):
     text = " ".join(rows.content.head(5000))
     kinds = [("data block", r"blk_-?\d+"), ("VM instance", r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
@@ -123,6 +126,7 @@ def story(kind, severity, rows, observed, normal, threshold, before, bucket):
     return dict(what=what, why_error=why, how=how, when=when, rated=rated)
 
 
+# Public entry point: the reason, the numbers behind it, what it could point to, and the plain-language story. The numbers come from the detector itself.
 def explain(kind, rows, *, where, start, bucket, observed, normal, severity="", before=(), threshold=None, history=None, total=None):
     args = (kind, severity, rows, observed, max(float(normal), 0.0), threshold, list(before), bucket)
     out = _explain(kind, rows, where=where, start=start, bucket=bucket, observed=observed, normal=normal, threshold=threshold, history=history)
@@ -172,6 +176,7 @@ def add_llm_hypotheses(findings, client, limit=4):
             f["points_to"].update(cause=r["text"], confidence=f"LLM hypothesis, unverified ({r['source']})")
 
 
+# Format a probability as a percentage, or "under 1%".
 def _pct(p):
     return f"{p:.0%}" if p >= 0.01 else "under 1%"
 

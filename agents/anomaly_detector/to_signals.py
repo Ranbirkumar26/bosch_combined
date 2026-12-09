@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "BGL rack detector"
 
 
+# Convert the rack detector's serious alerts from the unseen test period into signal records for the Correlation agent. Returns nothing if the detector has not run. Evidence lines are read from the processed log table and masked.
 def signals(before=None):
     out_dir, logs = ROOT / "outputs" / "bgl_detector", ROOT / "data" / "processed" / "logs.parquet"
     card = ROOT / "outputs" / "scorecard_bgl.json"

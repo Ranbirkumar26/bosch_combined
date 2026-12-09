@@ -15,6 +15,7 @@ COLUMNS = ["episode_id", "rack", "n_racks", "category", "n_categories", "n_alert
            "start_epoch", "end_epoch", "start", "end", "duration_min", "first_line_no", "sample_line_nos"]
 
 
+# Group the labelled alert lines of BGL into failure episodes: a new episode starts after a quiet gap, per rack or for all racks together. Used only to score predictions, never as detector input.
 def build_episodes(table: pd.DataFrame, gap_min: int = 30, scope: str = "rack") -> pd.DataFrame:
     a = table.loc[table["is_alert"] & table["ts_epoch"].notna(),
                   ["ts_epoch", "rack", "alert_tag", "line_no"]].copy()
@@ -45,6 +46,7 @@ def build_episodes(table: pd.DataFrame, gap_min: int = 30, scope: str = "rack") 
     return eps[COLUMNS]
 
 
+# Summarise the episodes: how many, and typical and long durations.
 def episode_overview(eps: pd.DataFrame) -> dict:
     if eps.empty:
         return {"n_episodes": 0}

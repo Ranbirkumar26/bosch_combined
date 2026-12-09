@@ -48,6 +48,7 @@ def compare(rows):
             f"{w['early_recall']:.0%} of failures; {w['precision']:.0%} of them are right.")
 
 
+# Score both BGL detectors on the same grader and write outputs/scorecard_bgl.json.
 def main():
     w, split = prepare(pl.read_parquet(DATA / "windows_5m_rack.parquet"), Config())
     end = w["ts"].max()

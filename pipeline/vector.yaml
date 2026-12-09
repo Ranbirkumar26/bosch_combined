@@ -1,68 +1,127 @@
 # Vector: collect (numbered lines), parse into fields, mask secrets, add metadata, send to Kafka.
+# Folder where Vector keeps its own state (its position in the sources).
 data_dir: /var/lib/vector
+# Vector's own status API on port 8686. The dashboard uses it to show "Vector running".
 api:
   enabled: true
   address: 0.0.0.0:8686
+# STEP 1, SOURCES: where log lines come from.
 sources:
+  # One source, named "files".
   files:
+    # It runs a program and reads what the program prints (the program is emit.sh).
     type: exec
+    # emit.sh prints every log line with its dataset, file name and original line number.
     command: ["sh", "/etc/vector/emit.sh"]
+    # Read the output as a stream, line by line.
     mode: streaming
+    # If the program ends, do not start it again (it would send everything twice).
     streaming:
       respawn_on_exit: false
+    # Ignore error output of the program.
     include_stderr: false
+# STEP 2, TRANSFORMS: change each line before it is sent on.
 transforms:
+  # One transform, named "parse".
   parse:
+    # "remap" = run a small script (VRL, Vector's own language) on every line.
     type: remap
+    # It takes every line from the source "files".
     inputs: [files]
+    # The script. Each incoming line is one text: dataset, file, line number and original line, separated by tabs.
     source: |
+      # Split into 4 parts at the tab characters.
       p = split(to_string!(.message), "\t", limit: 4)
+      # Part 1: dataset name (HDFS, OpenStack or BGL).
       dataset = to_string!(p[0])
+      # Part 2: file name.
       file = to_string!(p[1])
+      # Part 3: original line number, so evidence can cite it.
       n = to_int!(p[2])
+      # Part 4: the original log line.
       raw = to_string(p[3])
+      # Mask secrets: anything like password=..., token=..., api_key=... becomes <SECRET> before it is stored anywhere.
       raw = replace(raw, r'(?i)\b(password|passwd|token|api[_-]?key|secret)\b(\s*[=:]\s*)\S+', "$$1$$2<SECRET>")
+      # Mask email addresses as <EMAIL>.
       raw = replace(raw, r'\b[\w.+-]+@[\w-]+\.[\w.]+\b', "<EMAIL>")
+      # Start the record every line gets: dataset, file, line numbers, the raw text, a source marker, and "parsed" = false until a parser succeeds.
       . = {"dataset": dataset, "file": file, "lineNumber": n, "lineStart": n, "lineEnd": n, "raw": raw, "content": raw,
            "parsed": false, "environment": "demo", "collector": "vector"}
+      # HDFS lines look like: date time pid level service: message.
       if dataset == "HDFS" {
+        # Pull the fields out with a regular expression.
         m, err = parse_regex(raw, r'^(?P<date>\d{6}) (?P<time>\d{6}) \d+ (?P<severity>\w+) (?P<service>[^:]+): (?P<content>.*)$')
+        # If the line matched:
         if err == null {
+          # Build the timestamp from the date and time text.
           ts, e2 = parse_timestamp(to_string!(m.date) + to_string!(m.time), "%y%m%d%H%M%S")
+          # If that worked, store it.
           if e2 == null { .timestamp = ts }
+          # Service name, without the inner class suffix after "$".
           .service = split(to_string!(m.service), "$$")[0]
+          # Severity (INFO, WARN and so on).
           .severity = m.severity
+          # The message text only.
           .content = m.content
+          # Mark the line as parsed.
           .parsed = true
         }
+      # OpenStack lines look like: file time pid level component message.
       } else if dataset == "OpenStack" {
+        # Pull the fields out.
         m, err = parse_regex(raw, r'^(?P<src>\S+) (?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) \d+ (?P<severity>\w+) (?P<component>\S+) (?P<content>.*)$')
+        # If the line matched:
         if err == null {
+          # Build the timestamp.
           ts, e2 = parse_timestamp(to_string!(m.ts), "%Y-%m-%d %H:%M:%S%.f")
+          # If that worked, store it.
           if e2 == null { .timestamp = ts }
+          # Service = the log file's name, without ".log".
           .service = split(to_string!(m.src), ".log")[0]
+          # Component, such as nova.compute.manager.
           .host = m.component
+          # Severity.
           .severity = m.severity
+          # Message, without the request id prefix [req-...].
           .content = replace(to_string!(m.content), r'^\[req-[^\]]*\] ', "")
+          # Mark the line as parsed.
           .parsed = true
         }
+      # BGL (Blue Gene/L supercomputer) lines carry a Unix time, the node, a component and a severity.
       } else if dataset == "BGL" {
+        # Pull the fields out.
         m, err = parse_regex(raw, r'^\S+ (?P<epoch>\d+) \S+ (?P<host>\S+) \S+ \S+ \S+ (?P<service>\S+) (?P<severity>\S+) (?P<content>.*)$')
+        # If the line matched:
         if err == null {
+          # Convert the Unix time to a timestamp.
           ts, e2 = from_unix_timestamp(to_int!(m.epoch))
+          # If that worked, store it.
           if e2 == null { .timestamp = ts }
+          # Service = the component.
           .service = m.service
+          # The node name (called host here, "server" in the dashboard).
           .host = m.host
+          # Severity.
           .severity = m.severity
+          # The message text.
           .content = m.content
+          # Mark the line as parsed.
           .parsed = true
         }
       }
+# STEP 3, SINKS: where the finished records go.
 sinks:
+  # One sink, named "structured".
   structured:
+    # Send to Kafka.
     type: kafka
+    # Take every record from the "parse" transform.
     inputs: [parse]
+    # Kafka's address inside Docker (service name kafka, internal port 29092).
     bootstrap_servers: kafka:29092
+    # Topic structured.logs. The indexer (pipeline/indexer.py) reads this topic.
     topic: structured.logs
+    # How the record is written to the topic:
     encoding:
+      # As JSON, one record per Kafka message.
       codec: json

@@ -7,6 +7,7 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parents[1] / "outputs"
 
 # what was left out on purpose (the brief lists these as out of scope)
+# What the brief lists as out of scope, and what was left out on purpose.
 SCOPE = [
     ("Full monitoring platform", "Kafka, Elasticsearch and Kibana are a single-node local store for the demo, not a monitoring product"),
     ("Dynatrace or Grafana integration", "none"),
@@ -16,6 +17,7 @@ SCOPE = [
 ]
 
 
+# Read one result file from outputs/.
 def load(path):
     return json.load(open(OUT / path, encoding="utf-8"))
 
@@ -25,17 +27,20 @@ def status(share):
     return "not scored" if share is None else "covered" if share >= 0.8 else "partial"
 
 
+# Scenario "errors rising before a failure": how often the BGL rack detector warned before a failure, and the BGL forecast model's precision. Returns (share, text).
 def rising_errors():
     rack, risk = load("scorecard_bgl.json")["rows"]["rack detector, all alerts"], load("risk/BGL.json")["metrics"]["model"]
     return rack["early_recall"], (f"real BGL: the rack detector warns before {rack['early_recall']:.0%} of failures and detects "
                                   f"{rack['detected_recall']:.0%}; the BGL forecast model has precision {risk['precision']:.1%}")
 
 
+# Pull the lab (toy service) results: overall numbers, logs only, logs plus CPU and memory, and the split by fault type.
 def lab_faults():
     m = load("risk/Lab.json")["metrics"]
     return m, m["logs_only"], m["logs_plus_metrics"], m["logs_plus_metrics"]["by_fault"]
 
 
+# Scenario "CPU or memory rising": the lowest warned-share of the memory-leak and CPU-overload faults, plus a sentence with the counts.
 def resources():
     _, logs, both, by = lab_faults()
     fault = lambda m, k: f"{m['by_fault'][k]['warned']} of {m['by_fault'][k]['failures']}"
@@ -44,12 +49,14 @@ def resources():
                    f"CPU overload {fault(both, 'cpu_overload')}")
 
 
+# Scenario "many services, one root cause": counts incidents on real logs that span several servers or are seen by two or more agents. No share is given because these datasets have no root-cause answers.
 def one_cause():
     incidents = [i for d in ("BGL", "OpenStack", "HDFS") for i in load(f"incidents_corr/{d}.json")]
     return None, (f"{sum(len(i['servers']) > 1 for i in incidents)} incidents on real logs span several servers, "
                   f"{sum(len(i.get('agents', [])) > 1 for i in incidents)} are seen by 2+ agents; these datasets have no root-cause labels")
 
 
+# Scenario "response-time spike before an outage": how many lab slow-dependency outages were warned in advance, and how many OpenStack VM failures were caught by their slow boot step.
 def slow_response():
     _, _, _, by = lab_faults()
     boot, slow = load("openstack_timing.json"), by["slow_dependency"]
@@ -58,6 +65,7 @@ def slow_response():
         f"real OpenStack: {boot['caught']} of {boot['failures']} injected VM failures caught by their slow boot step")
 
 
+# Scenario "normal spikes versus real anomalies": the share of harmless lab bursts without a false alarm, and how many BGL volume spikes were left quiet.
 def spikes():
     _, _, both, _ = lab_faults()
     bgl = load("log_agent/BGL.json")["evaluation"]
@@ -67,6 +75,7 @@ def spikes():
         f"them held real alerts; lab: false alarm in {both['spike_runs_with_false_alarm']} harmless bursts")
 
 
+# Each row: scenario name, the function that measures it, what kind of data it is, and the dashboard section that shows it.
 # (scenario, how to measure it, what data that is, dashboard section)
 ROWS = [
     ("Errors rising before a failure", rising_errors, "real BGL", "risk"),
@@ -77,6 +86,7 @@ ROWS = [
 ]
 
 
+# Measure every scenario. If a result file is missing, say which one and how to create it.
 def scenarios():
     out = []
     for name, measure, data, section in ROWS:
@@ -89,11 +99,13 @@ def scenarios():
     return out
 
 
+# One line per dataset (size, period, number of components, warnings, errors, known failures) for the coverage table.
 def datasets():
     out = []
     kind = dict(BGL="infrastructure (supercomputer)", HDFS="infrastructure (distributed file system)",
                 OpenStack="cloud services, application and infrastructure")
 
+    # Read a result file if it exists, else None.
     def optional(path):
         return load(path) if (OUT / path).exists() else None
 
@@ -123,10 +135,12 @@ def datasets():
     return out
 
 
+# Assemble the full coverage report.
 def build():
     return dict(scenarios=scenarios(), datasets=datasets(), scope=[dict(item=i, what=w) for i, w in SCOPE])
 
 
+# Command line: write outputs/coverage.json and print the status of each scenario.
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     report = build()

@@ -28,6 +28,7 @@ app = FastAPI(title="LogPulse Agent 1 - Log Analysis")
 RUNS: Dict[str, Agent1Result] = {}
 
 
+# Body of a /process request: file path, dataset, line limit, window size.
 class ProcessRequest(BaseModel):
     path: str
     dataset: Optional[str] = None
@@ -35,17 +36,20 @@ class ProcessRequest(BaseModel):
     window: str = "5min"
 
 
+# Find a finished run by id, or 404.
 def _run(run_id: str) -> Agent1Result:
     if run_id not in RUNS:
         raise HTTPException(404, f"unknown run_id {run_id}")
     return RUNS[run_id]
 
 
+# Cut a table to a page of rows and turn it into plain JSON.
 def _records(df, limit: int, offset: int = 0):
     import json
     return json.loads(df.iloc[offset: offset + limit].to_json(orient="records", date_format="iso", date_unit="us"))
 
 
+# Start an Agent 1 run on a file. Only files inside the data folder are allowed, so the API cannot read arbitrary files.
 @app.post("/process")
 def process(req: ProcessRequest):
     path = (DATA_ROOT / req.path).resolve() if not Path(req.path).is_absolute() else Path(req.path).resolve()
@@ -62,17 +66,20 @@ def process(req: ProcessRequest):
     return {"run_id": run_id, "dataset": res.dataset, "records": res.summary["total_records"]}
 
 
+# List the runs and their record counts.
 @app.get("/runs")
 def runs():
     return {k: v.summary["total_records"] for k, v in RUNS.items()}
 
 
+# Summary of one run, as data and as text.
 @app.get("/runs/{run_id}/summary")
 def summary(run_id: str):
     r = _run(run_id)
     return {"summary": r.summary, "text": summary_text(r.summary)}
 
 
+# Events of one run, filtered, in pages.
 @app.get("/runs/{run_id}/events")
 def events(run_id: str, severity: Optional[str] = None, component: Optional[str] = None,
            event_id: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
@@ -81,16 +88,19 @@ def events(run_id: str, severity: Optional[str] = None, component: Optional[str]
     return {"total": int(len(d)), "events": _records(d, limit, offset)}
 
 
+# Message templates of one run.
 @app.get("/runs/{run_id}/templates")
 def templates(run_id: str, limit: int = Query(50, le=1000)):
     return _records(_run(run_id).templates, limit)
 
 
+# Window counts of one run.
 @app.get("/runs/{run_id}/windows")
 def windows(run_id: str, freq: Optional[str] = None, limit: int = Query(1000, le=20000)):
     return _records(_run(run_id).window_features(freq), limit)
 
 
+# Raw log lines as evidence for one run.
 @app.get("/runs/{run_id}/evidence")
 def evidence(run_id: str, severity: Optional[str] = None, component: Optional[str] = None,
              event_id: Optional[str] = None, limit: int = Query(5, le=100)):

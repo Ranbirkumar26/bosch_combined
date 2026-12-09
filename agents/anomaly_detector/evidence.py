@@ -9,6 +9,7 @@ import polars as pl
 from .config import SIGNALS, VERSION, Config
 
 
+# Format a time as ISO text, for example 2005-11-03T14:05:00Z.
 def _iso(t) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -44,6 +45,7 @@ def _lookup(logs: Path, events: pl.DataFrame, signals: list, common: pl.DataFram
     return tops, ids
 
 
+# Build one anomaly record per event: the rack, the strongest signal, the observed value against its baseline, the top message types and up to five log line ids as proof, and the racks that had an event at about the same time.
 def build_anomalies(events: pl.DataFrame, scored: pl.DataFrame, data: Path, common: pl.DataFrame, z_hard: float,
                     cfg: Config) -> list[dict]:
     by_rack = {p["rack"][0]: p for p in scored.filter(pl.col("flag")).partition_by("rack")}

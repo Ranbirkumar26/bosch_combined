@@ -8,6 +8,7 @@ from parsers.openstack_parser import OpenStackParser
 PARSERS = {"bgl": BGLParser, "openstack": OpenStackParser}
 
 
+# Pick the parser class for a dataset (BGL, OpenStack, HDFS and so on) from its configuration.
 def get_parser(dataset: str, source_file: Optional[str] = None) -> BaseParser:
     cfg = get_config(dataset)
     return PARSERS[cfg.name](cfg, source_file)

@@ -24,6 +24,7 @@ def clean_line(raw: str) -> str:
     return text.strip()
 
 
+# Replace runs of spaces and tabs with one space.
 def collapse_whitespace(text: str) -> str:
     return _WS_RE.sub(" ", text).strip() if text else ""
 
@@ -40,5 +41,6 @@ def mark_duplicates(df: pd.DataFrame) -> pd.Series:
     return dup
 
 
+# Remove lines marked as exact duplicates.
 def drop_flagged_duplicates(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[~df["is_duplicate"]].reset_index(drop=True)

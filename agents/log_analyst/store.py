@@ -19,10 +19,12 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 
+# Folder with the hand-off Parquet files (LOGPULSE_PROCESSED or data/processed).
 def _dir() -> Path:
     return Path(os.environ.get("LOGPULSE_PROCESSED", "data/processed"))
 
 
+# One DuckDB connection per folder (cached) with a view for each Parquet file that exists.
 @lru_cache(maxsize=4)
 def _con(data_dir: str):
     import duckdb  # pip install duckdb
@@ -37,10 +39,12 @@ def _con(data_dir: str):
     return con
 
 
+# Run a parameterised SQL query and return a table. Parameters are never pasted into the SQL.
 def _q(sql: str, params: list) -> pd.DataFrame:
     return _con(str(_dir())).execute(sql, params).df()
 
 
+# Make a UTC time from any time value, in the form DuckDB expects.
 def _t(x) -> pd.Timestamp:
     t = pd.Timestamp(x)
     return (t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")).to_pydatetime()
@@ -68,6 +72,7 @@ def get_window_metrics(rack: str, start, end) -> pd.DataFrame:
               "WHERE rack = ? AND ts >= ? AND ts < ? ORDER BY ts", [rack, _t(start), _t(end)])
 
 
+# The most common message templates of a rack (or all racks) in a time range, with counts, error counts and an example line.
 def top_templates(rack: Optional[str], start, end, k: int = 3) -> List[Dict]:
     sql = ("SELECT l.template_id, t.template, count(*) AS n, sum(CASE WHEN l.is_error THEN 1 ELSE 0 END) AS errors, "
            "any_value(l.message) AS example FROM logs l LEFT JOIN templates t USING (template_id) "
@@ -79,6 +84,7 @@ def top_templates(rack: Optional[str], start, end, k: int = 3) -> List[Dict]:
     return _q(sql, params).to_dict("records")
 
 
+# One failure episode by its id, or None.
 def get_episode(episode_id: int) -> Optional[Dict]:
     df = _q("SELECT * FROM episodes WHERE episode_id = ?", [int(episode_id)])
     return None if df.empty else df.iloc[0].to_dict()

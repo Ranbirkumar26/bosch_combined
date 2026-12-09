@@ -15,12 +15,14 @@ MASKS = [
 _COMPILED = [(re.compile(p), f"<{m}>") for p, m in MASKS]
 
 
+# Mask the variable parts of a message (ids, numbers, addresses) before template mining.
 def mask(text: str) -> str:
     for rx, rep in _COMPILED:
         text = rx.sub(rep, text)
     return text
 
 
+# Learn message templates over the OpenStack lines with Drain3 and give every line its template id.
 def mine_templates(df: pd.DataFrame, sim_th: float = 0.5, depth: int = 5):
     cfg = TemplateMinerConfig()
     cfg.drain_sim_th = sim_th

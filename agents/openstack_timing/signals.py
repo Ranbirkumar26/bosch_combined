@@ -19,6 +19,7 @@ PHASES = [
 ]
 PHASE_LABEL = {p[2]: p[3] for p in PHASES}
 
+# Pick out the web API request lines: method, path, status and response time in seconds.
 def api_requests(df: pd.DataFrame) -> pd.DataFrame:
     api = df[df["content"].str.contains(r'" status: \d+ len: \d+ time: [\d.]+$', regex=True)].copy()
     ext = api["content"].str.extract(r'"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[\d.]+" status: (?P<status>\d+) '
@@ -32,6 +33,7 @@ def api_requests(df: pd.DataFrame) -> pd.DataFrame:
     return api[["run", "role", "ts", "ref", "service", "method", "endpoint", "status", "rt", "request_id", "instance_id"]]
 
 
+# Pick out "Took N seconds to spawn/build/destroy/deallocate" lines: how long each step of a VM's life took.
 def took_metrics(df: pd.DataFrame) -> pd.DataFrame:
     t = df[df["content"].str.contains(r"Took [\d.]+ seconds to", regex=True)].copy()
     ext = t["content"].str.extract(r"Took (?P<seconds>[\d.]+) seconds to (?P<what>spawn|build|destroy|deallocate)")
@@ -40,6 +42,7 @@ def took_metrics(df: pd.DataFrame) -> pd.DataFrame:
     return t[["run", "role", "ts", "ref", "instance_id", "what", "seconds"]]
 
 
+# Pick out the host's "Final resource view" lines: memory, disk and CPU in use.
 def resource_views(df: pd.DataFrame) -> pd.DataFrame:
     r = df[df["content"].str.contains("Final resource view", regex=False)].copy()
     ext = r["content"].str.extract(r"phys_ram=(?P<phys_ram>\d+)MB used_ram=(?P<used_ram>\d+)MB "
@@ -99,6 +102,7 @@ def minute_frame(df: pd.DataFrame, api: pd.DataFrame) -> pd.DataFrame:
     return m.reset_index().fillna({"api_req": 0, "api_5xx": 0})
 
 
+# Count how many lines of each message template occur in each minute.
 def template_minute_matrix(df: pd.DataFrame) -> pd.DataFrame:
     d = df[["run", "role", "ts", "template_id"]].copy()
     d["minute"] = d["ts"].dt.floor("min")
@@ -106,6 +110,7 @@ def template_minute_matrix(df: pd.DataFrame) -> pd.DataFrame:
                          aggfunc="size", fill_value=0)
 
 
+# Robust statistics of a series: median, a spread that outliers cannot inflate (MAD), 99th percentile, maximum and count.
 def robust_stats(x: pd.Series) -> dict:
     x = x.dropna().astype(float)
     med = float(np.median(x))

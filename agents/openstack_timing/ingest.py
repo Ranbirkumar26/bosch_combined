@@ -28,6 +28,7 @@ RUNS = {
 }
 
 
+# Read the ids of the VMs that had injected failures from the dataset's answer file (used only for scoring).
 def load_labels(raw_dir) -> set:
     text = (Path(raw_dir) / "anomaly_labels.txt").read_text()
     return set(re.findall(UUID, text))

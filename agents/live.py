@@ -31,13 +31,16 @@ SECONDS = 130
 BASE = pd.Timestamp("2000-01-01")                  # run seconds become timestamps for the correlation agent
 
 
+# The four live agents. Each one takes one message or line in and returns messages out. They know nothing about Kafka; the plumbing is further down.
 # ---------------------------------------------------------------- the agents (pure: line or message in, messages out)
 class Detector:
     """flags warning/error lines and memory that keeps climbing."""
 
+    # Keep the last nine memory readings, and whether memory is currently climbing.
     def __init__(self):
         self.mem, self.climbing = [], False
 
+    # Read one log line from the lab container. Report a warning or error line, and report once when memory has risen for eight seconds in a row.
     def feed(self, line):
         out = []
         if m := PL.M_LINE.match(line):
@@ -56,19 +59,23 @@ class Detector:
 class Predictor:
     """the frozen model on the same features as in training. A second is judged once a later second has started."""
 
+    # Load the frozen model saved by agents/prediction_lab.py (nothing here learns).
     def __init__(self, model=None):
         saved = model or joblib.load(ROOT / "outputs" / "models" / "lab.joblib")
         (self.sc, self.lr, self.thr), self.names = saved["model"], saved["names"]
         self.lines, self.done, self.streak, self.alarmed = [], -1, 0, False
 
+    # Take one log line. When a new second starts, judge the seconds before it.
     def feed(self, line):
         self.lines.append(line)
         m = PL.M_LINE.match(line)
         return self._advance(int(float(m[1]))) if m else []
 
+    # At the end of the run, judge the seconds that are still waiting.
     def flush(self):
         return self._advance(10 ** 9)
 
+    # Score every finished second with the model. Raise an alarm after three high-risk seconds in a row, with the reasons, and say which signal pushed the risk most.
     def _advance(self, now):
         if not any(PL.M_LINE.match(x) for x in self.lines[:-1]):
             return []
@@ -98,9 +105,11 @@ class Predictor:
 class Correlator:
     """groups the detector's findings and the predictor's alarm into one incident."""
 
+    # List of every signal seen so far in this run.
     def __init__(self):
         self.signals = []
 
+    # Take a detector finding or a predictor alarm, add it to the signals, and return the incident that results from grouping all signals within 30 seconds.
     def feed(self, msg):
         if "what" in msg:
             what, category, severity, text, source = msg["what"], msg["category"], msg["severity"], msg["text"], "Detector"
@@ -118,7 +127,9 @@ class Correlator:
                      first=latest["timeline"][0]["what"])]
 
 
+# Turns a predictor alarm into recommended actions, using the main driver of the risk.
 class Recommender:
+    # Only alarms get actions. The driver word picks which actions are suggested.
     def feed(self, msg):
         if not msg.get("alarm"):
             return []
@@ -128,12 +139,15 @@ class Recommender:
         return [dict(s=msg["s"], actions=R.recommend([], driver=driver, probability=msg["probability"], level="High"))]
 
 
+# Which agent reads which topics, writes which topic, and is which class.
 ROLES = {"detector": (["lab.raw"], "lab.findings", Detector), "predictor": (["lab.raw"], "lab.risk", Predictor),
          "correlator": (["lab.findings", "lab.risk"], "lab.incidents", Correlator),
          "recommender": (["lab.risk"], "lab.actions", Recommender)}
 
 
+# The Kafka plumbing: how the agents are connected as separate processes.
 # ---------------------------------------------------------------- Kafka plumbing
+# The archiver also keeps every live line in Elasticsearch.
 def archive(run):
     """keep the live lines in Elasticsearch, in the data stream whose lifecycle policy deletes them after 30 days."""
     import base64
@@ -166,11 +180,13 @@ def archive(run):
 
 
 
+# Create a Kafka producer that sends messages as JSON.
 def producer():
     from kafka import KafkaProducer
     return KafkaProducer(bootstrap_servers=BROKERS, value_serializer=lambda o: json.dumps(o).encode(), linger_ms=0)
 
 
+# Run one agent as its own process: read its input topics from Kafka, ignore other runs, pass each message to the agent, and publish what it returns. Stops when all inputs have said "end".
 def run_role(role, run):
     from kafka import KafkaConsumer
     inputs, output, cls = ROLES[role]
@@ -198,6 +214,7 @@ def run_role(role, run):
     print(f"  {role} finished", flush=True)
 
 
+# Start the limited lab container (200 MB memory, half a CPU, no network) and send every line it prints to Kafka topic lab.raw.
 def collect(run, kind, seed):
     """run one limited container and put every line it prints onto lab.raw as it appears."""
     out, name = producer(), "lp-live"
@@ -224,6 +241,7 @@ def collect(run, kind, seed):
     out.flush()
 
 
+# Start a live run: create the topics, start one process per agent, run the container, wait for all agents to finish.
 def main(kind, seed=None):
     if kind not in KINDS:
         raise SystemExit(f"kind must be one of {KINDS}")

@@ -51,6 +51,7 @@ def extract(archive, folder, wanted):
         sys.exit(f"{archive.name} does not contain {sorted(left)}")
 
 
+# Download and unpack the public datasets (LogHub and the OpenStack runs) into data/raw, skipping any that are already there.
 def main():
     for name, (folder, wanted) in ARCHIVES.items():
         if all((folder / w).exists() for w in wanted):

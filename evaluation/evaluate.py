@@ -21,6 +21,7 @@ def _index(episodes):
     return [e["start"] for e in eps], list(accumulate((e["end"] for e in eps), max))
 
 
+# Does an alarm at time t fall within the lead window before an episode, or inside it?
 def _matches(index, t, lead, window) -> bool:
     starts, latest_end = index
     i = bisect_right(starts, t + lead)
@@ -33,6 +34,7 @@ def _first_in(times, lo, hi):
     return times[i] if i < len(times) and times[i] < hi else None
 
 
+# Score detector events against the known failure episodes in the test period: how many alarms came before a failure (precision) and how many failures were warned about (recall), with the lead time.
 def evaluate(events: pl.DataFrame, episodes: pl.DataFrame, test_start, test_end, lead_min: int = 60, window_min: int = 5) -> dict:
     lead = timedelta(minutes=lead_min)
     window = timedelta(minutes=window_min)
@@ -100,6 +102,7 @@ def failure_moments(episodes: pl.DataFrame, gap_min: int = 10) -> list[dict]:
     return out
 
 
+# Count alarm moments: alarms close together count once.
 def _alert_moments(times, gap) -> int:
     n, anchor = 0, None
     for t in times:

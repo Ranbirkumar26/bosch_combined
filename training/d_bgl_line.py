@@ -21,6 +21,7 @@ MASKS = [(re.compile(r"\bR\d+-M\d-N\w+(-\w+:\w+-\w+)?\b|\b[A-Z]\d+-[A-Z0-9:-]+\b
 HV = HashingVectorizer(n_features=2 ** 18, ngram_range=(1, 2), alternate_sign=False, norm="l2")
 
 
+# Mask numbers, ids and addresses in a BGL line and lower-case it, so similar lines look the same to the model.
 def norm(t):
     for rx, r in MASKS:
         t = rx.sub(r, t)
@@ -40,6 +41,7 @@ def featurize(texts, context=2):
     return (H + 0.5 * s1 + 0.25 * s2).tocsr()
 
 
+# Probability that each line is an alert, from the saved line classifier.
 def score_lines(texts, model_path=OUT / "models" / "D_bgl_line.joblib"):
     m = joblib.load(model_path)
     return m["clf"].predict_proba(featurize(texts, m.get("context", 2)))[:, 1]
@@ -59,6 +61,7 @@ def word_contributions(text, top=4, model_path=OUT / "models" / "D_bgl_line.jobl
     return [(g, round(w, 2)) for g, w in sorted(out.items(), key=lambda x: -x[1])[:top] if w > 0]
 
 
+# Read the first max_lines lines of BGL: the text, the line number and the file's own alert tag (used for training and scoring only).
 def read_bgl(path, max_lines):
     y, txt, ln = [], [], []
     for k, line in enumerate(open(path, encoding="utf-8", errors="replace")):
